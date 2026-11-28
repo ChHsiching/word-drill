@@ -433,13 +433,13 @@ class MeScreenTest {
         composeRule.waitForIdle()
         // Expanding grows content below the tapped row; scroll the caption into view
         // so the display assertion holds on the CI emulator's shorter viewport.
-        composeRule.onNodeWithText("刷卡时双击卡片开始或暂停").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("在学习页双击卡片开始或暂停").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("1s", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("30s", substring = false).assertIsDisplayed()
 
         composeRule.onNodeWithText("自动连播间隔").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("刷卡时双击卡片开始或暂停").assertIsNotDisplayed()
+        composeRule.onNodeWithText("在学习页双击卡片开始或暂停").assertIsNotDisplayed()
     }
 
     @Test
@@ -466,7 +466,7 @@ class MeScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("自动连播间隔").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("刷卡时双击卡片开始或暂停").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("在学习页双击卡片开始或暂停").performScrollTo().assertIsDisplayed()
 
         // Drag the thumb to the far right edge: the value updates live and clamps at 30 s.
         composeRule.onNodeWithTag(DwellSliderTestTag).performScrollTo().performTouchInput {

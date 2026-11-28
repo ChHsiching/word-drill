@@ -143,7 +143,7 @@
     <string name="me_setting_dwell_value">%1$.1f 秒</string>
     <string name="me_setting_dwell_hint_min">1s</string>
     <string name="me_setting_dwell_hint_max">30s</string>
-    <string name="me_setting_dwell_caption">刷卡时双击卡片开始或暂停</string>
+    <string name="me_setting_dwell_caption">在学习页双击卡片开始或暂停</string>
     <string name="me_setting_deck_ordering">单词顺序</string>
     <string name="me_setting_deck_ordering_alphabetical">字母顺序</string>
     <string name="me_setting_deck_ordering_shuffled">随机顺序</string>
