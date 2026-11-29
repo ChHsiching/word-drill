@@ -116,11 +116,11 @@ class FreshInstallDictionaryContentTest {
         openFirstBookWordList()
 
         composeRule.onNodeWithText("搜索单词").performTextInput("database")
-        composeRule.waitForIdle()
 
         // database ships a domain-labeled sense in the bundled asset. The sense text is
         // not the first item of the merged row, so the match must be substring-based.
-        composeRule.onNodeWithText("【计算机】数据库", substring = true).assertIsDisplayed()
+        // The filtered list comes back from the database asynchronously.
+        awaitSearchResult("【计算机】数据库")
     }
 
     @Test
@@ -131,13 +131,20 @@ class FreshInstallDictionaryContentTest {
         openFirstBookWordList()
 
         composeRule.onNodeWithText("搜索单词").performTextInput("able")
-        composeRule.waitForIdle()
 
         // Youdao gives able a person-name line of its own. The exam books drop it
         // (owner decision 2026-11-25), and the word keeps its ordinary sense.
-        composeRule.onNodeWithText("能够，有能力的", substring = true).assertIsDisplayed()
+        awaitSearchResult("能够，有能力的")
         composeRule.onAllNodesWithText("【名】", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("人名", substring = true).assertCountEquals(0)
+    }
+
+    /** Waits for the word list's search to show a row sense, then asserts it is on screen. */
+    private fun awaitSearchResult(senseText: String) {
+        composeRule.waitUntil(20_000L) {
+            composeRule.onAllNodesWithText(senseText, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(senseText, substring = true).assertIsDisplayed()
     }
 }
 

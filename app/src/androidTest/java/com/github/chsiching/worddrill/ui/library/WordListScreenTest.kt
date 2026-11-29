@@ -776,9 +776,11 @@ class WordListScreenTest {
         composeRule.onNodeWithContentDescription("新增词条").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("单词").performTextInput("balance")
-        selectPosFromDropdown("n.")
-        composeRule.onNodeWithText("释义").performTextInput("平衡")
-        composeRule.waitForIdle()
+        // The dictionary knows the word, so it fills 词性 and 释义 after its short debounce
+        // and the form keeps the two fields read-only.
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(androidx.compose.ui.test.hasText("平衡")).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithText("确定").performClick()
 
         // The phonetic map refreshes with the word set: no reopen needed.
