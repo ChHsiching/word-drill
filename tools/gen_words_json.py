@@ -4,8 +4,8 @@
 Generate app/src/main/assets/words.json: the preset books.
 
 Word membership comes from the official syllabus reference lists in
-tools/data/ (extracted/verified by tools/extract_cet_syllabus.py and
-tools/build_kaoyan_reference.py; provenance in
+tools/data/ (produced by tools/extract_cet_syllabus.py and
+tools/extract_kaoyan_syllabus.py; provenance in
 docs/preset-books-provenance.md). Dictionary content (phonetic, senses) is
 attached from the bundled app/src/main/assets/dictionary.json by exact word
 match; a word the bundled dictionary does not know keeps its slot with
@@ -37,8 +37,8 @@ BOOKS = [
     ("考研英语", "kaoyan.txt"),
 ]
 
-SOURCE = ("membership: official CET 2016 syllabus + cross-verified 考研 "
-          "transcription (docs/preset-books-provenance.md); definitions: "
+SOURCE = ("membership: official CET 2016 syllabus and official 2025 考研 "
+          "syllabus word table (docs/preset-books-provenance.md); definitions: "
           "Youdao (dict.youdao.com web API; tools/build_youdao_dictionary.py)")
 
 

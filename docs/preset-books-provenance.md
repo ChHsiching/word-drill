@@ -10,9 +10,8 @@ notes; this file records what shipped and how to reproduce it.
 ```
 official CET 2016 PDF ──> tools/extract_cet_syllabus.py ──> tools/data/cet4_2016.txt
                                                            tools/data/cet6_2016.txt
-NPEE_Wordlist.txt  ─┐
-                    ├──> tools/build_kaoyan_reference.py ──> tools/data/kaoyan.txt
-netem_full_list.json┘
+official 2025 考研 scan ──> typed by eye ──> tools/data/kaoyan_2025_table.txt
+                        tools/extract_kaoyan_syllabus.py ──> tools/data/kaoyan.txt
                                                            │
 tools/data/*.txt + assets/dictionary.json ──> tools/gen_words_json.py ──> assets/words.json
                                                            │
@@ -20,7 +19,8 @@ tools/data/*.txt + assets/words.json ──> tools/validate_preset_books.py (PAS
 ```
 
 Reference lists in `tools/data/` are committed; the upstream source files are
-not (they are downloaded per run; paths are passed as arguments).
+not (they are downloaded per run; paths are passed as arguments). The typed
+考研 table is committed as well, because no script can read the scan.
 
 ## CET-4 / CET-6
 
@@ -97,28 +97,61 @@ also emitted as a headword whenever it is a full word. Scope and rules:
 
 ## 考研
 
-No official digital source exists (the 大纲 is a paid paper book), so the
-reference is a cross-verified union of two transcriptions, checked against a
-third:
+Source: the word table (附录1 词汇表) of the official syllabus
+《2025年全国硕士研究生招生考试英语（一）考试大纲（非英语专业）》, book
+pages 42 to 163. The syllabus is sold on paper, and the only digital copy is an
+image-only scan that 考研帮 hosts at
+https://doc.kmf.com/datum/a3/6e/a36ef5bbee94a7ce146aeab3e46b3d87.pdf
+(39,507,755 bytes, MD5 `ed693dd1a777fdcfa228dbe37c73c6aa`, SHA-256
+`fdb907450b7213cc6db82b9ce6f4b776c04e77f4b3b28e17aa592aafd1ca347f`, read on
+2026-11-29). The scan has 98 landscape pages, each a two-page spread. PDF page
+P holds book page 2P-6 on the left and 2P-5 on the right.
 
-- mahavivo/english-wordlists `NPEE_Wordlist.txt` (5,394 distinct) — widely
-  circulated transcription, but lossy: entire runs of common u–y words
-  (`very`, `usage`, `urban`, `violence`, ...) are missing and it reflects an
-  older 大纲 edition.
-- exam-data/NETEMVocabulary `netem_full_list.json` (5,530 words) — derived
-  from the 2024 考研英语(一) 大纲词汇表, but trimmed by its own frequency
-  ranking (`comfortable`, `building`, `practice` absent).
-- kajweb/dict 考研 books (5,047 distinct) — Youdao-curated subset used as the
-  verification axis only; it agreed with the union on the mid-frequency band.
+The table prints bare word forms in two columns of 23 on every full page, with
+no part of speech, meaning or phonetic. It has 5,533 printed entries. The scan
+has no text layer, so the table was typed entry by entry from the page images
+into `tools/data/kaoyan_2025_table.txt`. That file holds one printed entry per
+line and a `# page N` line before each page.
 
-`tools/build_kaoyan_reference.py` merges the first two: words merge when
-lowercased, hyphen/space/apostrophe-stripped, and UK→US normalized (suffix
-rules plus an irregular-pair table: `defence/defense`, `mould/mold`,
-`programme/program`, ...). The NETEM form wins for display (newer edition),
-a hyphenated form beats a spaced one (`air-conditioning` over
-`air conditioning`), and bare `according`/`ought`/`owing` drop in favor of the
-phrase entries both syllabi print. Result: 5,658 words, +2.9% against the
-大纲's printed "约5,500".
+A second reading covered every page. OCR (RapidOCR on zoom-2.6 renders) read
+5,300 entries exactly as typed. The other 233 sit where the print is faint,
+and each of them was checked on a zoom-5 crop of its printed line against the
+typed text. All of them agree.
+
+`tools/extract_kaoyan_syllabus.py` turns the printed entries into headwords by
+the rules the CET lists follow:
+
+- A slash between full words gives one headword per word (`a / an`,
+  `autumn / fall`). A suffix abbreviation after the slash is the same word
+  (`analyse / -yze` gives `analyse`). A second form that differs from the
+  first only in case, accents, hyphens or spaces is the same word too
+  (`Internet / internet`, `cafe / café`, `email / e-mail`,
+  `percent / per cent`).
+- Parenthesized optional letters are dropped (`colo(u)r` gives `color`,
+  `instal(l)ment` gives `instalment`).
+- Case is kept as printed (`TV`, `March`, `I`).
+- Six entries have a reading of their own. `OVERRIDES` in the script lists
+  them with the reason: `stor(e)y` is `storey`, `resume / résumé` gives both
+  words, and `naïve`, `air conditioning`, `ice cream` and `living room` use
+  the headwords that the dictionary and the CET lists use (`naive`,
+  `air-conditioning`, `ice-cream`, `living-room`).
+
+Result: 5,589 distinct words, +1.6% against the syllabus's "约5,500". The
+second forms of slash pairs add 59 words to the 5,533 entries, and the table
+prints `fall`, `check` and `resume` on two lines each.
+
+The tables that follow the word table (book pages 164 to 167: country names
+with their adjectives and people, and the names of the continents and oceans)
+are reference tables, not vocabulary. They are not in the book.
+
+Until 2026-11-29 the book held 5,658 words from a union of two unofficial
+transcriptions (mahavivo/english-wordlists `NPEE_Wordlist.txt` and
+exam-data/NETEMVocabulary `netem_full_list.json`). 117 of those words are not
+in the official table (`comfortable`, `building`, `practice`, `abundance`,
+...), and 46 official words were missing (`an`, `four`, `our`, `airplane`,
+`bike`, `jail`, ...). The owner's instruction for the exchange: the exam words
+follow the 考纲, and each word takes its definition from the crawled and
+refined Youdao dictionary.
 
 ## Dictionary content
 
@@ -178,11 +211,16 @@ importing them shows the not-found state (ADR 0003).
 
 `tools/validate_preset_books.py` checks each book against its reference list
 (zero missing / zero extra), its count within ±5% of the official printed
-syllabus size (4,155 / 5,418 / 5,500), and absence of duplicates. Run:
+syllabus size (4,155 / 5,418 / 5,500), and absence of duplicates.
+`tools/test_extract_kaoyan_syllabus.py` also checks the committed 考研 table
+against the shape of the scan: pages 42 to 163 without a gap, 46 entries on
+every full page, and first forms in alphabetical order except for two places
+the scan itself prints out of order (`instal(l)ment` before `installation`,
+`upstairs` before `up-to-date`). Run:
 
 ```
 python tools/extract_cet_syllabus.py <cet-syllabus-2016.pdf>
-python tools/build_kaoyan_reference.py <NPEE_Wordlist.txt> <netem_full_list.json>
+python tools/extract_kaoyan_syllabus.py
 python tools/gen_words_json.py
 python tools/validate_preset_books.py
 python -m pytest tools/ -q
@@ -192,7 +230,8 @@ python -m pytest tools/ -q
 
 The research notes flag that the official syllabi are copyrighted
 publications and free access is not a redistribution license; the spec (#47)
-nevertheless locked these sources for the preset books. The shipped lists are
-bare word forms; dictionary definitions are Youdao-sourced (ADR 0001/0003).
-If the owner later wants a cleaner stance, the reference lists and
+nevertheless locked these sources for the preset books. The 考研 scan is a
+copy of the copyrighted syllabus that a third-party site hosts. The shipped
+lists are bare word forms; dictionary definitions are Youdao-sourced (ADR
+0001/0003). If the owner later wants a cleaner stance, the reference lists and
 regenerating scripts here make any swap a one-file change.

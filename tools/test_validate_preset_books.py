@@ -48,7 +48,7 @@ class TestSizeOk:
     def test_within_tolerance(self):
         assert size_ok(4035, 4155) is True   # -2.9%
         assert size_ok(5298, 5418) is True   # -2.2%
-        assert size_ok(5658, 5500) is True   # +2.9%
+        assert size_ok(5589, 5500) is True   # +1.6%
 
     def test_outside_tolerance(self):
         assert size_ok(3000, 4155) is False

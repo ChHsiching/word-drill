@@ -110,7 +110,7 @@ class UpgradePathTest {
         assertThat(cet4.bookId).isEqualTo(cet4FixtureBookId)
         assertThat(db.bookDao().getWordIdsInBook(cet4.bookId)).hasSize(4_070)
         assertThat(db.bookDao().getWordIdsInBook(db.bookDao().getByName("CET-6")!!.bookId)).hasSize(5_341)
-        assertThat(db.bookDao().getWordIdsInBook(db.bookDao().getByName("考研英语")!!.bookId)).hasSize(5_658)
+        assertThat(db.bookDao().getWordIdsInBook(db.bookDao().getByName("考研英语")!!.bookId)).hasSize(5_589)
 
         // Word content refreshed to the new asset...
         val a = db.wordDao().getByText("a")!!
@@ -135,8 +135,8 @@ class UpgradePathTest {
         // Settings survive: resume position, current book, and the bumped version keys.
         assertThat(settings.resumeWordId(cet4.bookId)).isEqualTo(a.wordId)
         assertThat(settings.currentBookId.first()).isEqualTo(cet4FixtureBookId)
-        assertThat(settings.dictionaryVersion.first()).isEqualTo(5L)
-        assertThat(settings.presetVersion.first()).isEqualTo(3L)
+        assertThat(settings.dictionaryVersion.first()).isEqualTo(6L)
+        assertThat(settings.presetVersion.first()).isEqualTo(4L)
         Unit
     }
 

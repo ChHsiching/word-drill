@@ -104,7 +104,7 @@ class FreshInstallDictionaryContentTest {
         // only hits the first item.
         composeRule.onNodeWithText("4070 词", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("5341 词", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("5658 词", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("5589 词", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("考研英语").assertIsDisplayed()
     }
 
