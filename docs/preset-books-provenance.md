@@ -146,10 +146,12 @@ are reference tables, not vocabulary. They are not in the book.
 
 Until 2026-11-29 the book held 5,658 words from a union of two unofficial
 transcriptions (mahavivo/english-wordlists `NPEE_Wordlist.txt` and
-exam-data/NETEMVocabulary `netem_full_list.json`). 117 of those words are not
+exam-data/NETEMVocabulary `netem_full_list.json`). 111 of those words are not
 in the official table (`comfortable`, `building`, `practice`, `abundance`,
-...), and 46 official words were missing (`an`, `four`, `our`, `airplane`,
-`bike`, `jail`, ...). The owner's instruction for the exchange: the exam words
+...), and 40 official words were missing (`an`, `four`, `our`, `airplane`,
+`bike`, `jail`, ...). Two more words changed their spelling (`e-mail` to
+`email`, `passer-by` to `passerby`) and two capitalised forms were added
+(`March`, `May`). The owner's instruction for the exchange: the exam words
 follow the 考纲, and each word takes its definition from the crawled and
 refined Youdao dictionary.
 
