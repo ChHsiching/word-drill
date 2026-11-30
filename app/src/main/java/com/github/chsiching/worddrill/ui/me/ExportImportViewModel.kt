@@ -6,6 +6,7 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.chsiching.worddrill.R
+import com.github.chsiching.worddrill.data.CustomWordDictionaryRefresh
 import com.github.chsiching.worddrill.data.PresetImportOrchestrator
 import com.github.chsiching.worddrill.data.backup.BackupService
 import com.github.chsiching.worddrill.data.backup.DatabaseJsonSerializer
@@ -23,6 +24,7 @@ class ExportImportViewModel @Inject constructor(
     application: Application,
     private val backup: BackupService,
     private val presetImportOrchestrator: PresetImportOrchestrator,
+    private val customWordDictionaryRefresh: CustomWordDictionaryRefresh,
 ) : AndroidViewModel(application) {
 
     private val _status: MutableStateFlow<ExportImportStatus> = MutableStateFlow(ExportImportStatus.Idle)
@@ -60,7 +62,9 @@ class ExportImportViewModel @Inject constructor(
                     backup.import(snapshot)
                     // A backup from an older version carries that version's exam books,
                     // word lists and definitions. The refresh replaces them with the
-                    // bundled content and leaves the user's own data as restored.
+                    // bundled content and leaves the user's own data as restored. The
+                    // custom words follow the dictionary for the same reason.
+                    customWordDictionaryRefresh.refresh()
                     presetImportOrchestrator.refreshPresets()
                 }
                 _status.value = ExportImportStatus.Done(R.string.me_import_done)

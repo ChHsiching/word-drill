@@ -27,6 +27,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.chsiching.worddrill.R
+import com.github.chsiching.worddrill.data.CustomWordDictionaryRefresh
 import com.github.chsiching.worddrill.data.PresetImportOrchestrator
 import com.github.chsiching.worddrill.data.PresetImporter
 import com.github.chsiching.worddrill.data.backup.BackupService
@@ -131,8 +132,13 @@ class MeScreenTest {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val app = ctx.applicationContext as android.app.Application
         val orchestrator = PresetImportOrchestrator(ctx, settings, PresetImporter(db, db.wordDao(), db.bookDao()))
-        return ExportImportViewModel(app, BackupService(db, db.bookDao(), db.wordDao(), db.swipeLogDao()), orchestrator)
-            .also { viewModels.add(it) }
+        val customWordRefresh = CustomWordDictionaryRefresh(db, db.wordDao(), db.dictionaryDao())
+        return ExportImportViewModel(
+            app,
+            BackupService(db, db.bookDao(), db.wordDao(), db.swipeLogDao()),
+            orchestrator,
+            customWordRefresh,
+        ).also { viewModels.add(it) }
     }
 
     /** Update-flow fakes mirror UpdateFlowTest: no network, no DownloadManager. */

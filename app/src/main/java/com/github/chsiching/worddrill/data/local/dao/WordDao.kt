@@ -90,6 +90,20 @@ interface WordDao {
     @Query("DELETE FROM sense WHERE senseId = :senseId")
     suspend fun deleteSense(senseId: Long)
 
+    @Query("DELETE FROM sense WHERE wordId = :wordId")
+    suspend fun deleteSensesForWord(wordId: Long)
+
+    /** Every word a custom book holds. */
+    @Query(
+        """
+        SELECT DISTINCT w.* FROM word w
+        INNER JOIN book_word bw ON bw.wordId = w.wordId
+        INNER JOIN book b ON b.bookId = bw.bookId
+        WHERE b.isPreset = 0 AND b.deleted = 0 AND bw.deleted = 0
+        """
+    )
+    suspend fun getWordsInCustomBooks(): List<Word>
+
     @Query("DELETE FROM word WHERE wordId = :wordId")
     suspend fun deleteWord(wordId: Long)
 
