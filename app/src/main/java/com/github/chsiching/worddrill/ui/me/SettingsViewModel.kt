@@ -83,17 +83,8 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settings.setPhoneticPreference(preference) }
     }
 
-    fun cyclePhoneticPreference() {
-        setPhoneticPreference(phoneticPreference.value.next())
-    }
-
     fun setNavStyle(style: NavStyle) {
         viewModelScope.launch { settings.setNavStyle(style) }
-    }
-
-    fun cycleNavStyle() {
-        val next = if (navStyle.value == NavStyle.PILL) NavStyle.BAR else NavStyle.PILL
-        setNavStyle(next)
     }
 
     fun setCompactNav(value: Boolean) {
@@ -106,9 +97,5 @@ class SettingsViewModel @Inject constructor(
 
     fun setDeckOrdering(mode: DeckOrdering) {
         viewModelScope.launch { settings.setDeckOrdering(mode) }
-    }
-
-    fun cycleDeckOrdering() {
-        setDeckOrdering(deckOrdering.value.next())
     }
 }

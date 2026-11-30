@@ -12,6 +12,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -328,7 +332,7 @@ class MeScreenTest {
     }
 
     @Test
-    fun deckOrderingRow_inDisplayGroup_defaultsToAlphabetical_thenCyclesToShuffled() = runBlocking {
+    fun deckOrderingRow_opensItsChoices_aPickAppliesAtOnceAndPersists() = runBlocking {
         settings.setDeckOrdering(DeckOrdering.ALPHABETICAL)
         renderWithVm(vm())
         composeRule.onNodeWithText("单词顺序").performScrollTo().assertIsDisplayed()
@@ -336,17 +340,25 @@ class MeScreenTest {
             composeRule.onAllNodesWithText("字母顺序", substring = false).fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Tapping cycles to shuffled and persists the global setting (ADR 0002).
+        // Both choices open under the row, the current one marked. Nothing has changed yet.
         composeRule.onNodeWithText("单词顺序").performClick()
+        awaitChoice("字母顺序")
+        awaitChoice("随机顺序")
+        composeRule.onNode(isSelectable() and hasText("字母顺序")).assertIsSelected()
+        composeRule.onNode(isSelectable() and hasText("随机顺序")).assertIsNotSelected()
+        assertThat(runBlocking { settings.deckOrdering.first() }).isEqualTo(DeckOrdering.ALPHABETICAL)
+
+        // A pick applies at once and closes the list. The setting is global (ADR 0002).
+        composeRule.onNode(isSelectable() and hasText("随机顺序")).performClick()
         composeRule.waitUntil(5_000) {
-            composeRule.onAllNodesWithText("随机顺序", substring = false).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(isSelectable() and hasText("随机顺序")).fetchSemanticsNodes().isEmpty()
         }
         assertThat(runBlocking { settings.deckOrdering.first() }).isEqualTo(DeckOrdering.SHUFFLED)
         Unit
     }
 
     @Test
-    fun phoneticPreferenceRow_defaultsToAmerican_thenCyclesAndPersists() = runBlocking {
+    fun phoneticPreferenceRow_listsAllThreeChoices_theCurrentOneMarked_andPersistsAPick() = runBlocking {
         settings.setPhoneticPreference(PhoneticPreference.US)
         renderWithVm(vm())
         composeRule.onNodeWithText("音标偏好").performScrollTo().assertIsDisplayed()
@@ -354,20 +366,28 @@ class MeScreenTest {
             composeRule.onAllNodesWithText("美式", substring = false).fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Tapping cycles US -> BOTH -> UK and persists the global setting (issue #58).
         composeRule.onNodeWithText("音标偏好").performClick()
-        composeRule.waitUntil(5_000) {
-            composeRule.onAllNodesWithText("英美", substring = false).fetchSemanticsNodes().isNotEmpty()
-        }
-        assertThat(runBlocking { settings.phoneticPreference.first() })
-            .isEqualTo(PhoneticPreference.BOTH)
+        awaitChoice("英式")
+        awaitChoice("美式")
+        awaitChoice("英美")
+        composeRule.onNode(isSelectable() and hasText("美式")).assertIsSelected()
+        composeRule.onNode(isSelectable() and hasText("英式")).assertIsNotSelected()
 
-        composeRule.onNodeWithText("音标偏好").performClick()
+        composeRule.onNode(isSelectable() and hasText("英美")).performClick()
         composeRule.waitUntil(5_000) {
-            composeRule.onAllNodesWithText("英式", substring = false).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(isSelectable() and hasText("英美")).fetchSemanticsNodes().isEmpty()
         }
-        assertThat(runBlocking { settings.phoneticPreference.first() })
-            .isEqualTo(PhoneticPreference.UK)
+        assertThat(runBlocking { settings.phoneticPreference.first() }).isEqualTo(PhoneticPreference.BOTH)
+
+        // Opening again shows the new choice marked (issue #58).
+        composeRule.onNodeWithText("音标偏好").performClick()
+        awaitChoice("英式")
+        composeRule.onNode(isSelectable() and hasText("英美")).assertIsSelected()
+        composeRule.onNode(isSelectable() and hasText("英式")).performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(isSelectable() and hasText("英式")).fetchSemanticsNodes().isEmpty()
+        }
+        assertThat(runBlocking { settings.phoneticPreference.first() }).isEqualTo(PhoneticPreference.UK)
         Unit
     }
 
@@ -571,6 +591,15 @@ class MeScreenTest {
                 .fetchSemanticsNodes().isEmpty()
         }
         composeRule.onNodeWithText(text, substring = substring).assertDoesNotExist()
+    }
+
+    /** A choice of an opened settings row; the row's own value shows the same text, so
+     *  only the selectable node counts. */
+    private fun awaitChoice(text: String) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodes(isSelectable() and hasText(text, substring = false))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test

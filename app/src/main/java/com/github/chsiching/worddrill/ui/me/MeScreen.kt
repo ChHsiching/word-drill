@@ -3,6 +3,7 @@ package com.github.chsiching.worddrill.ui.me
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BrightnessAuto
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -150,7 +153,7 @@ fun MeScreen(
             InGroupSeparator()
             PhoneticPreferenceRow(
                 current = phoneticPreference,
-                onClick = settingsViewModel::cyclePhoneticPreference,
+                onSelect = settingsViewModel::setPhoneticPreference,
             )
             InGroupSeparator()
             DwellIntervalRow(
@@ -160,7 +163,7 @@ fun MeScreen(
             InGroupSeparator()
             DeckOrderingRow(
                 current = deckOrdering,
-                onClick = settingsViewModel::cycleDeckOrdering,
+                onSelect = settingsViewModel::setDeckOrdering,
             )
         }
 
@@ -169,7 +172,7 @@ fun MeScreen(
         SettingsGroup(label = stringResource(R.string.me_group_navigation)) {
             NavStyleRow(
                 current = navStyle,
-                onClick = settingsViewModel::cycleNavStyle,
+                onSelect = settingsViewModel::setNavStyle,
             )
             InGroupSeparator()
             ToggleRow(
@@ -413,83 +416,151 @@ private fun ToggleRow(label: String, on: Boolean, onToggle: (Boolean) -> Unit) {
     }
 }
 
-/** Settings row with a label, the current value, and a chevron; tapping cycles the
- *  setting. Shared anatomy of the nav-style, deck-ordering, and phonetic-preference
- *  rows. */
+/** Value row that opens the list of its choices under itself, the way the dwell row opens its
+ *  slider. The current choice carries a check mark; a pick applies at once and closes the
+ *  list. Shared anatomy of the phonetic-preference, deck-ordering, and nav-style rows. */
 @Composable
-private fun SettingValueRow(label: String, value: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Icon(
-            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-        )
+private fun <T> ChoiceRow(
+    label: String,
+    current: T,
+    options: List<T>,
+    labelFor: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = spring(),
+        label = "choiceChevronRotation",
+    )
+    Column(modifier = Modifier.animateContentSize(spring())) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = labelFor(current),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(18.dp)
+                    .rotate(chevronRotation),
+            )
+        }
+        if (expanded) {
+            Column(
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp),
+            ) {
+                options.forEach { option ->
+                    val selected = option == current
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(
+                                selected = selected,
+                                role = Role.RadioButton,
+                                onClick = {
+                                    onSelect(option)
+                                    expanded = false
+                                },
+                            )
+                            .height(44.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = labelFor(option),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun NavStyleRow(current: NavStyle, onClick: () -> Unit) {
-    SettingValueRow(
+private fun NavStyleRow(current: NavStyle, onSelect: (NavStyle) -> Unit) {
+    ChoiceRow(
         label = stringResource(R.string.me_setting_nav_style),
-        value = stringResource(
-            if (current == NavStyle.PILL) R.string.me_setting_nav_style_pill else R.string.me_setting_nav_style_bar
-        ),
-        onClick = onClick,
+        current = current,
+        options = NavStyle.entries,
+        labelFor = {
+            stringResource(
+                if (it == NavStyle.PILL) R.string.me_setting_nav_style_pill else R.string.me_setting_nav_style_bar
+            )
+        },
+        onSelect = onSelect,
     )
 }
 
-/** Deck ordering (GLOSSARY.md, ADR 0002): global alphabetical / shuffled two-state
- *  row in the display group. Tapping cycles; the change takes effect on the next
- *  book open. */
+/** Deck ordering (GLOSSARY.md, ADR 0002): global alphabetical / shuffled row in the display
+ *  group. The change takes effect on the next book open. */
 @Composable
-private fun DeckOrderingRow(current: DeckOrdering, onClick: () -> Unit) {
-    SettingValueRow(
+private fun DeckOrderingRow(current: DeckOrdering, onSelect: (DeckOrdering) -> Unit) {
+    ChoiceRow(
         label = stringResource(R.string.me_setting_deck_ordering),
-        value = stringResource(
-            if (current == DeckOrdering.ALPHABETICAL) {
-                R.string.me_setting_deck_ordering_alphabetical
-            } else {
-                R.string.me_setting_deck_ordering_shuffled
-            }
-        ),
-        onClick = onClick,
+        current = current,
+        options = DeckOrdering.entries,
+        labelFor = {
+            stringResource(
+                if (it == DeckOrdering.ALPHABETICAL) {
+                    R.string.me_setting_deck_ordering_alphabetical
+                } else {
+                    R.string.me_setting_deck_ordering_shuffled
+                }
+            )
+        },
+        onSelect = onSelect,
     )
 }
 
-/** Phonetic preference (GLOSSARY.md, issue #58): global UK / US / both row in the
- *  display group, next to the hide-phonetic toggle. Tapping cycles; the card
- *  resolves variants per word at render time, falling back to the available
- *  variant (ADR 0003). */
+/** Phonetic preference (GLOSSARY.md, issue #58): global UK / US / both row in the display
+ *  group, next to the hide-phonetic toggle. The card resolves variants per word at render
+ *  time, falling back to the available variant (ADR 0003). */
 @Composable
-private fun PhoneticPreferenceRow(current: PhoneticPreference, onClick: () -> Unit) {
-    SettingValueRow(
+private fun PhoneticPreferenceRow(current: PhoneticPreference, onSelect: (PhoneticPreference) -> Unit) {
+    ChoiceRow(
         label = stringResource(R.string.me_setting_phonetic_preference),
-        value = stringResource(
-            when (current) {
-                PhoneticPreference.UK -> R.string.me_setting_phonetic_preference_uk
-                PhoneticPreference.US -> R.string.me_setting_phonetic_preference_us
-                PhoneticPreference.BOTH -> R.string.me_setting_phonetic_preference_both
-            }
-        ),
-        onClick = onClick,
+        current = current,
+        options = PhoneticPreference.entries,
+        labelFor = {
+            stringResource(
+                when (it) {
+                    PhoneticPreference.UK -> R.string.me_setting_phonetic_preference_uk
+                    PhoneticPreference.US -> R.string.me_setting_phonetic_preference_us
+                    PhoneticPreference.BOTH -> R.string.me_setting_phonetic_preference_both
+                }
+            )
+        },
+        onSelect = onSelect,
     )
 }
 
