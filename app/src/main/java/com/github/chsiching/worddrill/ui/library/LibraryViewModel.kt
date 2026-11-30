@@ -34,6 +34,9 @@ sealed interface LibraryDialog {
         val name: String = "",
         @StringRes val error: Int? = null,
         val working: Boolean = false,
+        /** Rows handled and rows in the file; the total is 0 while the file is read. */
+        val progressDone: Int = 0,
+        val progressTotal: Int = 0,
         @StringRes val failureMessage: Int? = null,
         val failureDetail: String? = null,
     ) : LibraryDialog
@@ -141,7 +144,16 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             _dialog.value = d.copy(working = true)
             try {
-                val summary = fileImporter.import(uri = uri, bookName = name, filenameDecoded = filename)
+                val summary = fileImporter.import(
+                    uri = uri,
+                    bookName = name,
+                    filenameDecoded = filename,
+                    onProgress = { done, total ->
+                        (_dialog.value as? LibraryDialog.Import)?.let { current ->
+                            _dialog.value = current.copy(progressDone = done, progressTotal = total)
+                        }
+                    },
+                )
                 _dialog.value = LibraryDialog.ImportDone(summary)
             } catch (e: UnsupportedFileTypeException) {
                 _dialog.value = d.copy(

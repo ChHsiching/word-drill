@@ -79,6 +79,22 @@ class FileWordImporterTest {
     }
 
     @Test
+    fun import_reportsProgress_firstTheReadingThenTheRows() = runTest {
+        val file = txtFile("1,apple,,\n2,banana,,\n3,cherry,,\n")
+        val reports = mutableListOf<Pair<Int, Int>>()
+
+        importer.import(uriOf(file), bookName = "我的", filenameDecoded = "test.csv") { done, total ->
+            reports += done to total
+        }
+
+        // A total of 0 says the file is still being read; the last report is the last row.
+        assertThat(reports.first()).isEqualTo(0 to 0)
+        assertThat(reports[1]).isEqualTo(0 to 3)
+        assertThat(reports.last()).isEqualTo(3 to 3)
+        assertThat(reports.map { it.first }).isInOrder()
+    }
+
+    @Test
     fun dictMiss_fileOnlyPhonetic_posDefaultedToNoun_succeedsWithNoSenses() = runTest {
         val file = txtFile("1,lonelyword,/lp/,\n")
         val summary = importer.import(uriOf(file), bookName = "我的", filenameDecoded = "test.csv")

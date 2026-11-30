@@ -5,6 +5,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,6 +67,7 @@ import com.github.chsiching.worddrill.ui.theme.DialogFact
 import com.github.chsiching.worddrill.ui.theme.DialogFacts
 import com.github.chsiching.worddrill.ui.theme.DialogTextField
 import com.github.chsiching.worddrill.ui.theme.WordDrillDialog
+import com.github.chsiching.worddrill.ui.theme.rememberReducedMotion
 import com.github.chsiching.worddrill.ui.theme.wordDrillColors
 
 @Composable
@@ -404,13 +416,7 @@ private fun ImportBookDialog(
                     supportingText = if (state.error != null) ({ Text(stringResource(state.error)) }) else null,
                 )
                 if (state.working) {
-                    Text(
-                        text = stringResource(R.string.library_import_working),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    ImportProgress(done = state.progressDone, total = state.progressTotal)
                 }
                 if (state.failureMessage != null) {
                     val msg = state.failureDetail?.let { "${stringResource(state.failureMessage)}：$it" }
@@ -450,6 +456,71 @@ private fun queryFilename(context: android.content.Context, uri: Uri): String {
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
     }.getOrNull()?.takeIf { it.isNotBlank() } ?: (uri.lastPathSegment ?: "unknown")
+}
+
+/** Import progress in the app's progress grammar, the 6dp stats track. While the file is read
+ *  the total is unknown and a short fill travels along the track; then the fill follows the
+ *  rows that are in. */
+@Composable
+private fun ImportProgress(done: Int, total: Int) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = if (total == 0) {
+                stringResource(R.string.library_import_reading)
+            } else {
+                stringResource(R.string.library_import_progress, done, total)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        if (total == 0) {
+            // The travelling fill is a third of the track; the weights place it for this phase.
+            // Without animation it rests in the middle.
+            val phase = if (rememberReducedMotion()) {
+                0.5f
+            } else {
+                val sweep = rememberInfiniteTransition(label = "importSweep")
+                val animated by sweep.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+                    label = "importSweepPhase",
+                )
+                animated
+            }
+            Row(modifier = Modifier.fillMaxWidth().height(6.dp)) {
+                Spacer(Modifier.weight((0.7f * phase).coerceAtLeast(0.001f)))
+                Box(
+                    modifier = Modifier
+                        .weight(0.3f)
+                        .fillMaxHeight()
+                        .background(colors.onSurface, RoundedCornerShape(3.dp)),
+                )
+                Spacer(Modifier.weight((0.7f * (1f - phase)).coerceAtLeast(0.001f)))
+            }
+        } else {
+            val fraction by animateFloatAsState(
+                targetValue = (done.toFloat() / total).coerceIn(0f, 1f),
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+                label = "importProgress",
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .background(MaterialTheme.wordDrillColors.progressTrack, RoundedCornerShape(3.dp)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .height(6.dp)
+                        .background(colors.onSurface, RoundedCornerShape(3.dp)),
+                )
+            }
+        }
+    }
 }
 
 @Composable

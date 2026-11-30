@@ -168,7 +168,8 @@
     <string name="library_import_pick_file">选择文件</string>
     <string name="library_import_file_picked">已选：%1$s</string>
     <string name="library_import_file_none">未选择文件</string>
-    <string name="library_import_working">导入中…</string>
+    <string name="library_import_reading">正在读取文件</string>
+    <string name="library_import_progress">已导入 %1$d / %2$d 词</string>
     <string name="library_import_done_title">导入完成</string>
     <string name="library_import_fact_success_label">成功导入</string>
     <string name="library_import_fact_count">%1$d 词</string>
