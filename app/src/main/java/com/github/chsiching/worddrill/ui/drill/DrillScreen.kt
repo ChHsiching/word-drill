@@ -14,6 +14,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,8 +39,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -89,6 +92,13 @@ import kotlinx.coroutines.launch
 // stage 1 shrinks the meaning text alone down to the part-of-speech size (15sp),
 // stage 2 shrinks both together toward a 12sp hard floor.
 private val SensesMaxHeight = 300.dp
+// A window shorter than the card needs gives the senses less room than that: the
+// card's height minus the head above them and the zone the floating nav covers at
+// the bottom (a 48dp three-button system bar, the pill's 20dp lift and 60dp body,
+// and 12dp of air). Below the minimum the block keeps that height and scrolls.
+private val SensesMinHeight = 96.dp
+private val SensesNavReserve = 140.dp
+private val HeadTopInset = 80.dp
 private const val MeaningBaseSize = 17f
 private const val MeaningBaseLineHeight = 24f
 private const val PosBaseSize = 15f
@@ -437,80 +447,93 @@ private fun WordCard(
     val typography = MaterialTheme.wordDrillTypography
     val colors = MaterialTheme.colorScheme
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 28.dp),
         contentAlignment = Alignment.TopCenter,
     ) {
+        var headHeightPx by remember(word.word.wordId) { mutableIntStateOf(0) }
+        val density = LocalDensity.current
+        val sensesCap = with(density) {
+            maxHeight - HeadTopInset - headHeightPx.toDp() - SensesNavReserve
+        }.coerceIn(SensesMinHeight, SensesMaxHeight)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(0.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 80.dp),
+                .padding(top = HeadTopInset),
         ) {
-            Text(
-                text = word.word.text,
-                style = typography.word.copy(color = colors.onSurface),
-                textAlign = TextAlign.Center,
-            )
-            // Phonetic preference (issue #58): resolve UK/US/both per word at render
-            // time; the hide toggle outranks the preference. Each segment carries a
-            // 英/美 label so the two variants are tellable apart; the identical-form
-            // dedupe shows one unlabeled phonetic.
-            val phoneticSegments =
-                phoneticPreference.segments(phonetic?.phoneticUk, phonetic?.phoneticUs)
-            if (phoneticSegments.isNotEmpty() && !hidePhonetic) {
-                Row(
-                    modifier = Modifier.padding(top = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    phoneticSegments.forEach { segment ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (segment.kind != PhoneticPreference.Kind.SHARED) {
+            // The word, its phonetics and the rule: measured, because the senses
+            // get whatever height the card has left under it.
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.onSizeChanged { headHeightPx = it.height },
+            ) {
+                Text(
+                    text = word.word.text,
+                    style = typography.word.copy(color = colors.onSurface),
+                    textAlign = TextAlign.Center,
+                )
+                // Phonetic preference (issue #58): resolve UK/US/both per word at render
+                // time; the hide toggle outranks the preference. Each segment carries a
+                // 英/美 label so the two variants are tellable apart; the identical-form
+                // dedupe shows one unlabeled phonetic.
+                val phoneticSegments =
+                    phoneticPreference.segments(phonetic?.phoneticUk, phonetic?.phoneticUs)
+                if (phoneticSegments.isNotEmpty() && !hidePhonetic) {
+                    Row(
+                        modifier = Modifier.padding(top = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        phoneticSegments.forEach { segment ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (segment.kind != PhoneticPreference.Kind.SHARED) {
+                                    Text(
+                                        text = stringResource(
+                                            when (segment.kind) {
+                                                PhoneticPreference.Kind.UK -> R.string.drill_phonetic_uk
+                                                else -> R.string.drill_phonetic_us
+                                            }
+                                        ),
+                                        fontSize = 12.sp,
+                                        letterSpacing = 1.sp,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onSurfaceVariant,
+                                        modifier = Modifier.alignByBaseline(),
+                                    )
+                                }
                                 Text(
-                                    text = stringResource(
-                                        when (segment.kind) {
-                                            PhoneticPreference.Kind.UK -> R.string.drill_phonetic_uk
-                                            else -> R.string.drill_phonetic_us
-                                        }
-                                    ),
-                                    fontSize = 12.sp,
-                                    letterSpacing = 1.sp,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.onSurfaceVariant,
+                                    text = segment.text,
+                                    style = typography.phonetic.copy(color = colors.onSurfaceVariant),
                                     modifier = Modifier.alignByBaseline(),
                                 )
                             }
-                            Text(
-                                text = segment.text,
-                                style = typography.phonetic.copy(color = colors.onSurfaceVariant),
-                                modifier = Modifier.alignByBaseline(),
-                            )
                         }
                     }
                 }
+                Box(
+                    modifier = Modifier
+                        .padding(vertical = 20.dp)
+                        .width(32.dp)
+                        .height(1.dp)
+                        .background(MaterialTheme.wordDrillColors.separatorStrong),
+                )
             }
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 20.dp)
-                    .width(32.dp)
-                    .height(1.dp)
-                    .background(MaterialTheme.wordDrillColors.separatorStrong),
-            )
             // Sense block with an auto-shrink cap (owner direction): total height is
-            // capped; on overflow the meaning font shrinks first, never below the
-            // part-of-speech size, so the pos labels stay readable. The scale only
-            // ever decreases for a given word (reset on word change). A sense that
-            // is still too long at the smallest size scrolls inside the capped
-            // block instead of running under the navigation bar.
-            val sensesCapPx = with(LocalDensity.current) { SensesMaxHeight.toPx() }
+            // capped at the room the card leaves above the floating nav, never more
+            // than SensesMaxHeight; on overflow the meaning font shrinks first, never
+            // below the part-of-speech size, so the pos labels stay readable. The
+            // scale only ever decreases for a given word (reset on word change). A
+            // sense that is still too long at the smallest size scrolls inside the
+            // capped block instead of running under the navigation bar.
+            val sensesCapPx = with(density) { sensesCap.toPx() }
             var meaningScale by remember(word.word.wordId) { mutableFloatStateOf(1f) }
             var uniformScale by remember(word.word.wordId) { mutableFloatStateOf(1f) }
             Column(
                 modifier = Modifier
-                    .heightIn(max = SensesMaxHeight)
+                    .heightIn(max = sensesCap)
                     .verticalScroll(rememberScrollState()),
             ) {
                 Column(
