@@ -20,12 +20,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
@@ -33,6 +37,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +58,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,7 +68,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.chsiching.worddrill.R
+import com.github.chsiching.worddrill.data.local.WordPhonetics
 import com.github.chsiching.worddrill.data.local.WordWithSenses
+import com.github.chsiching.worddrill.data.settings.PhoneticPreference
+import com.github.chsiching.worddrill.ui.theme.DialogButton
+import com.github.chsiching.worddrill.ui.theme.DialogButtonStyle
 import com.github.chsiching.worddrill.ui.theme.wordDrillColors
 import com.github.chsiching.worddrill.ui.theme.wordDrillTypography
 import kotlinx.coroutines.flow.Flow
@@ -72,6 +85,17 @@ import kotlinx.coroutines.launch
  *  composition (leaving the drill route, whose nav backstack retains the ViewModel
  *  across tab switches, so disposal is the leave signal) and on app ON_STOP.
  *  Re-entering always starts idle. */
+// Sense-block auto-shrink constants (owner direction): cap total sense height;
+// stage 1 shrinks the meaning text alone down to the part-of-speech size (15sp),
+// stage 2 shrinks both together toward a 12sp hard floor.
+private val SensesMaxHeight = 300.dp
+private const val MeaningBaseSize = 17f
+private const val MeaningBaseLineHeight = 24f
+private const val PosBaseSize = 15f
+private const val PosBaseLineHeight = 20f
+private const val MeaningFloorRatio = PosBaseSize / MeaningBaseSize
+private const val UniformFloorRatio = 12f / PosBaseSize
+
 @Composable
 private fun AutoAdvanceLifecycle(isPlaying: Boolean, onStopPlayback: () -> Unit) {
     val view = LocalView.current
@@ -124,6 +148,8 @@ fun DrillScreen(
     locked: Boolean = false,
     onToggleLock: () -> Unit = {},
     hidePhonetic: Boolean = false,
+    phoneticPreference: PhoneticPreference = PhoneticPreference.US,
+    onSwitchBook: () -> Unit,
     viewModel: DrillViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -164,19 +190,25 @@ fun DrillScreen(
         }
         // Keyed on the book id so switching books rebuilds the pager at the new book's
         // resume position; within one book the pager state (and the user's page)
-        // survives deck reloads from skip/restore.
-        is DrillUiState.Ready -> key(state.bookId) {
+        // survives deck reloads from skip/restore. deckGeneration only advances on a
+        // progress reset, which rebuilds the pager at the restored first card.
+        is DrillUiState.Ready -> key(state.bookId, state.deckGeneration) {
             DrillPager(
                 bookName = state.bookName,
                 cards = state.cards,
                 initialPage = state.initialPageIndex,
+                completionCount = state.completionCount,
                 onPageSettled = viewModel::onPageSettled,
                 onSkip = { page -> viewModel.skipCurrentWord(page) },
                 isReviewBook = state.isReviewBook,
                 onRestore = { page -> viewModel.restoreCurrentWord(page) },
+                onRestartBook = viewModel::restartBook,
+                onSwitchBook = onSwitchBook,
                 locked = locked,
                 onToggleLock = onToggleLock,
                 hidePhonetic = hidePhonetic,
+                phonetics = state.phonetics,
+                phoneticPreference = phoneticPreference,
                 modifier = modifier,
                 onToggleAutoAdvance = viewModel::toggleAutoAdvance,
                 advance = viewModel.advance,
@@ -189,11 +221,18 @@ fun DrillScreen(
 internal fun DrillPager(
     bookName: String,
     cards: List<WordWithSenses>,
+    phonetics: Map<Long, WordPhonetics>,
+    phoneticPreference: PhoneticPreference,
     initialPage: Int = 0,
+    /** Completed passes before the one the completion card is showing (the settle
+     *  handler bumps it once the card is reached). */
+    completionCount: Int,
     onPageSettled: (previousPage: Int, currentPage: Int) -> Unit,
     onSkip: (currentPage: Int) -> Unit,
     isReviewBook: Boolean,
     onRestore: (currentPage: Int) -> Unit,
+    onRestartBook: () -> Unit,
+    onSwitchBook: () -> Unit,
     locked: Boolean,
     onToggleLock: () -> Unit,
     hidePhonetic: Boolean,
@@ -201,7 +240,8 @@ internal fun DrillPager(
     onToggleAutoAdvance: (currentPage: Int) -> Unit,
     advance: Flow<Int>,
 ) {
-    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { cards.size })
+    // One virtual page after the deck's last card (GLOSSARY.md, completion card).
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { cards.size + 1 })
 
     LaunchedEffect(pagerState) {
         var previousSettled = pagerState.settledPage
@@ -225,7 +265,9 @@ internal fun DrillPager(
         Column(modifier = Modifier.fillMaxSize()) {
             DrillTopBar(
                 bookName = bookName,
-                counter = "${pagerState.currentPage + 1} / ${cards.size}",
+                // The completion page keeps the last card's counter (N / N): it is not
+                // a card position.
+                counter = "${(pagerState.currentPage + 1).coerceAtMost(cards.size)} / ${cards.size}",
                 locked = locked,
                 onToggleLock = onToggleLock,
                 isReviewBook = isReviewBook,
@@ -260,10 +302,26 @@ internal fun DrillPager(
                         )
                     },
             ) { pageIndex ->
-                WordCard(
-                    word = cards[pageIndex],
-                    hidePhonetic = hidePhonetic,
-                )
+                if (pageIndex == cards.size) {
+                    // While the swipe toward the card is still settling, the count has
+                    // not been bumped yet, so the pass shown is the one this traversal
+                    // completes (count + 1); once settled, the settle handler has
+                    // already recorded it and the card reads the count itself.
+                    CompletionCard(
+                        bookName = bookName,
+                        passCount = if (pagerState.settledPage == pageIndex) completionCount
+                        else completionCount + 1,
+                        onRestart = onRestartBook,
+                        onSwitchBook = onSwitchBook,
+                    )
+                } else {
+                    WordCard(
+                        word = cards[pageIndex],
+                        phonetic = phonetics[cards[pageIndex].word.wordId],
+                        phoneticPreference = phoneticPreference,
+                        hidePhonetic = hidePhonetic,
+                    )
+                }
             }
         }
 
@@ -372,6 +430,8 @@ private fun LockButton(locked: Boolean, onClick: () -> Unit) {
 @Composable
 private fun WordCard(
     word: WordWithSenses,
+    phonetic: WordPhonetics?,
+    phoneticPreference: PhoneticPreference,
     hidePhonetic: Boolean,
 ) {
     val typography = MaterialTheme.wordDrillTypography
@@ -395,12 +455,42 @@ private fun WordCard(
                 style = typography.word.copy(color = colors.onSurface),
                 textAlign = TextAlign.Center,
             )
-            if (!word.word.phonetic.isNullOrBlank() && !hidePhonetic) {
-                Text(
-                    text = word.word.phonetic,
-                    style = typography.phonetic.copy(color = colors.onSurfaceVariant),
+            // Phonetic preference (issue #58): resolve UK/US/both per word at render
+            // time; the hide toggle outranks the preference. Each segment carries a
+            // 英/美 label so the two variants are tellable apart; the identical-form
+            // dedupe shows one unlabeled phonetic.
+            val phoneticSegments =
+                phoneticPreference.segments(phonetic?.phoneticUk, phonetic?.phoneticUs)
+            if (phoneticSegments.isNotEmpty() && !hidePhonetic) {
+                Row(
                     modifier = Modifier.padding(top = 10.dp),
-                )
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    phoneticSegments.forEach { segment ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (segment.kind != PhoneticPreference.Kind.SHARED) {
+                                Text(
+                                    text = stringResource(
+                                        when (segment.kind) {
+                                            PhoneticPreference.Kind.UK -> R.string.drill_phonetic_uk
+                                            else -> R.string.drill_phonetic_us
+                                        }
+                                    ),
+                                    fontSize = 12.sp,
+                                    letterSpacing = 1.sp,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier.alignByBaseline(),
+                                )
+                            }
+                            Text(
+                                text = segment.text,
+                                style = typography.phonetic.copy(color = colors.onSurfaceVariant),
+                                modifier = Modifier.alignByBaseline(),
+                            )
+                        }
+                    }
+                }
             }
             Box(
                 modifier = Modifier
@@ -409,23 +499,72 @@ private fun WordCard(
                     .height(1.dp)
                     .background(MaterialTheme.wordDrillColors.separatorStrong),
             )
+            // Sense block with an auto-shrink cap (owner direction): total height is
+            // capped; on overflow the meaning font shrinks first, never below the
+            // part-of-speech size, so the pos labels stay readable. The scale only
+            // ever decreases for a given word (reset on word change). A sense that
+            // is still too long at the smallest size scrolls inside the capped
+            // block instead of running under the navigation bar.
+            val sensesCapPx = with(LocalDensity.current) { SensesMaxHeight.toPx() }
+            var meaningScale by remember(word.word.wordId) { mutableFloatStateOf(1f) }
+            var uniformScale by remember(word.word.wordId) { mutableFloatStateOf(1f) }
             Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .heightIn(max = SensesMaxHeight)
+                    .verticalScroll(rememberScrollState()),
             ) {
-                word.senses.forEach { sense ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.onGloballyPositioned { coords ->
+                        val heightPx = coords.size.height.toFloat()
+                        if (heightPx > sensesCapPx) {
+                            val nextMeaning = maxOf(
+                                sensesCapPx / heightPx * meaningScale,
+                                MeaningFloorRatio,
+                            )
+                            if (nextMeaning < meaningScale) {
+                                meaningScale = nextMeaning
+                            } else if (uniformScale > UniformFloorRatio) {
+                                uniformScale = maxOf(
+                                    sensesCapPx / heightPx * uniformScale,
+                                    UniformFloorRatio,
+                                )
+                            }
+                        }
+                    },
+                ) {
+                    if (word.senses.isEmpty()) {
+                        // Imported word the dictionary does not know: say so instead of
+                        // showing a bare separator.
                         Text(
-                            text = sense.pos,
-                            style = typography.partOfSpeech.copy(color = colors.onSurfaceVariant),
+                            text = stringResource(R.string.drill_not_in_dictionary),
+                            style = typography.meaning.copy(color = colors.onSurfaceVariant),
+                            textAlign = TextAlign.Center,
                         )
-                        Text(
-                            text = sense.meaning,
-                            style = typography.meaning.copy(color = colors.onSurface),
-                        )
+                    }
+                    word.senses.forEach { sense ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = sense.pos,
+                                style = typography.partOfSpeech.copy(
+                                    color = colors.onSurfaceVariant,
+                                    fontSize = (PosBaseSize * uniformScale).sp,
+                                    lineHeight = (PosBaseLineHeight * uniformScale).sp,
+                                ),
+                            )
+                            Text(
+                                text = sense.meaning,
+                                style = typography.meaning.copy(
+                                    color = colors.onSurface,
+                                    fontSize = (MeaningBaseSize * meaningScale * uniformScale).sp,
+                                    lineHeight = (MeaningBaseLineHeight * meaningScale * uniformScale).sp,
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -437,5 +576,97 @@ private fun WordCard(
 private fun CenterText(text: String, modifier: Modifier) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** The virtual card after the deck's last one (GLOSSARY.md, completion card). Pure
+ *  typography in the app's own grammar: the pass count as a StatCard-style hero
+ *  (第 N 遍, N in the tnum number style), the StatCard progress track rendered full
+ *  as the "complete" signal, and the two ways on in dialog-button form — restart
+ *  (R.string.drill_completion_restart, back to the first card of the current deck;
+ *  skipped words stay skipped) primary, switch book (R.string.drill_completion_switch_book,
+ *  Library) secondary. */
+@Composable
+private fun CompletionCard(
+    bookName: String,
+    passCount: Int,
+    onRestart: () -> Unit,
+    onSwitchBook: () -> Unit,
+) {
+    val typography = MaterialTheme.wordDrillTypography
+    val colors = MaterialTheme.colorScheme
+    // Proportional vertical layout (owner direction): the hero cluster centers
+    // between the page top and the action row with a slight upward bias, so any
+    // screen aspect self-balances instead of a fixed offset drifting on tall
+    // displays.
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 28.dp),
+    ) {
+        Spacer(modifier = Modifier.weight(0.44f))
+            // The hero: the pass count in the StatCard number grammar, flanked by
+            // its ordinal units on the same baseline — the word slot of the card.
+            Row {
+                Text(
+                    text = stringResource(R.string.drill_completion_pass_prefix),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.alignByBaseline(),
+                )
+                Text(
+                    text = passCount.toString(),
+                    style = typography.statNumberLarge.copy(color = colors.onSurface),
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp)
+                        .alignByBaseline(),
+                )
+                Text(
+                    text = stringResource(R.string.drill_completion_pass_suffix),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.alignByBaseline(),
+                )
+            }
+            // The phonetic slot: book name + done status in one secondary line.
+            Text(
+                text = stringResource(R.string.drill_completion_status),
+                style = typography.phonetic.copy(color = colors.onSurfaceVariant),
+                modifier = Modifier.padding(top = 10.dp),
+            )
+            // The app's own completion vocabulary: the StatCard progress track, full.
+            Box(
+                modifier = Modifier
+                    .padding(top = 28.dp)
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .background(MaterialTheme.wordDrillColors.progressTrack, RoundedCornerShape(3.dp)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .background(colors.onSurface, RoundedCornerShape(3.dp)),
+                )
+            }
+        Spacer(modifier = Modifier.weight(0.56f))
+        // Actions sit low in the thumb zone, clear of the floating nav.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DialogButton(
+                text = stringResource(R.string.drill_completion_restart),
+                onClick = onRestart,
+                style = DialogButtonStyle.Primary,
+            )
+            DialogButton(
+                text = stringResource(R.string.drill_completion_switch_book),
+                onClick = onSwitchBook,
+                style = DialogButtonStyle.Cancel,
+            )
+        }
+        Spacer(modifier = Modifier.height(140.dp))
     }
 }

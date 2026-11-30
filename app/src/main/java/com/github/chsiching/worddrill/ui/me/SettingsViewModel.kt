@@ -2,8 +2,10 @@ package com.github.chsiching.worddrill.ui.me
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.github.chsiching.worddrill.data.settings.DeckOrdering
 import com.github.chsiching.worddrill.data.settings.DwellInterval
 import com.github.chsiching.worddrill.data.settings.NavStyle
+import com.github.chsiching.worddrill.data.settings.PhoneticPreference
 import com.github.chsiching.worddrill.data.settings.SettingsRepository
 import com.github.chsiching.worddrill.data.settings.ThemeMode
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,6 +32,12 @@ class SettingsViewModel @Inject constructor(
         initialValue = false,
     )
 
+    val phoneticPreference: StateFlow<PhoneticPreference> = settings.phoneticPreference.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = PhoneticPreference.US,
+    )
+
     val navStyle: StateFlow<NavStyle> = settings.navStyle.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -46,6 +54,12 @@ class SettingsViewModel @Inject constructor(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = DwellInterval.DEFAULT_SECONDS,
+    )
+
+    val deckOrdering: StateFlow<DeckOrdering> = settings.deckOrdering.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = DeckOrdering.ALPHABETICAL,
     )
 
     fun setTheme(mode: ThemeMode) {
@@ -65,6 +79,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settings.setHidePhonetic(value) }
     }
 
+    fun setPhoneticPreference(preference: PhoneticPreference) {
+        viewModelScope.launch { settings.setPhoneticPreference(preference) }
+    }
+
+    fun cyclePhoneticPreference() {
+        setPhoneticPreference(phoneticPreference.value.next())
+    }
+
     fun setNavStyle(style: NavStyle) {
         viewModelScope.launch { settings.setNavStyle(style) }
     }
@@ -80,5 +102,13 @@ class SettingsViewModel @Inject constructor(
 
     fun setDwellInterval(seconds: Float) {
         viewModelScope.launch { settings.setDwellInterval(seconds) }
+    }
+
+    fun setDeckOrdering(mode: DeckOrdering) {
+        viewModelScope.launch { settings.setDeckOrdering(mode) }
+    }
+
+    fun cycleDeckOrdering() {
+        setDeckOrdering(deckOrdering.value.next())
     }
 }

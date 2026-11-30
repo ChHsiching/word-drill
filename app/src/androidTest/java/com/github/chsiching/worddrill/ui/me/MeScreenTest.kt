@@ -18,15 +18,26 @@ import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.chsiching.worddrill.R
+import com.github.chsiching.worddrill.data.PresetImportOrchestrator
+import com.github.chsiching.worddrill.data.PresetImporter
 import com.github.chsiching.worddrill.data.backup.BackupService
 import com.github.chsiching.worddrill.data.local.WordDrillDatabase
 import com.github.chsiching.worddrill.data.local.entity.Book
 import com.github.chsiching.worddrill.data.local.entity.BookWord
 import com.github.chsiching.worddrill.data.local.entity.SwipeLog
 import com.github.chsiching.worddrill.data.local.entity.Word
+import com.github.chsiching.worddrill.data.settings.DeckOrdering
+import com.github.chsiching.worddrill.data.settings.PhoneticPreference
 import com.github.chsiching.worddrill.data.settings.SettingsRepository
 import com.github.chsiching.worddrill.data.settings.ThemeMode
 import com.github.chsiching.worddrill.ui.theme.WordDrillTheme
+import com.github.chsiching.worddrill.update.ApkInstaller
+import com.github.chsiching.worddrill.update.ReleaseInfo
+import com.github.chsiching.worddrill.update.UpdateCheckCache
+import com.github.chsiching.worddrill.update.UpdateChecker
+import com.github.chsiching.worddrill.update.UpdateCheckResult
+import com.github.chsiching.worddrill.update.UpdateViewModel
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -83,6 +94,11 @@ class MeScreenTest {
         delay(200)
         db.close()
         settings.setDwellInterval(5f)
+        // Deck ordering is process-global; other classes in this process assume
+        // the alphabetical default.
+        settings.setDeckOrdering(DeckOrdering.ALPHABETICAL)
+        // So is the phonetic preference (US default).
+        settings.setPhoneticPreference(PhoneticPreference.US)
         Unit
     }
 
@@ -102,9 +118,30 @@ class MeScreenTest {
     private fun exportImportVm(): ExportImportViewModel {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val app = ctx.applicationContext as android.app.Application
-        return ExportImportViewModel(app, BackupService(db, db.bookDao(), db.wordDao(), db.swipeLogDao()))
+        val orchestrator = PresetImportOrchestrator(ctx, settings, PresetImporter(db, db.wordDao(), db.bookDao()))
+        return ExportImportViewModel(app, BackupService(db, db.bookDao(), db.wordDao(), db.swipeLogDao()), orchestrator)
             .also { viewModels.add(it) }
     }
+
+    /** Update-flow fakes mirror UpdateFlowTest: no network, no DownloadManager. */
+    private class FakeUpdateChecker(var result: UpdateCheckResult) : UpdateChecker {
+        var calls = 0
+        override suspend fun checkForUpdate(): UpdateCheckResult {
+            calls++
+            return result
+        }
+    }
+
+    private class FakeUpdateInstaller : ApkInstaller {
+        override fun canInstallApk() = true
+        override fun downloadAndInstall(apkUrl: String, version: String, onFailed: () -> Unit) = Unit
+    }
+
+    private fun updateVm(
+        checker: FakeUpdateChecker = FakeUpdateChecker(UpdateCheckResult.UpToDate),
+        cache: UpdateCheckCache = UpdateCheckCache(),
+    ): UpdateViewModel = UpdateViewModel(checker, FakeUpdateInstaller(), cache)
+        .also { viewModels.add(it) }
 
     private suspend fun stableState(viewModel: MeViewModel): MeStatsUiState =
         viewModel.uiState.first { it.bookName.isNotEmpty() }
@@ -113,6 +150,7 @@ class MeScreenTest {
         viewModel: MeViewModel,
         settingsViewModel: SettingsViewModel = settingsVm(),
         exportImportViewModel: ExportImportViewModel = exportImportVm(),
+        updateViewModel: UpdateViewModel = updateVm(),
     ) {
         composeRule.setContent {
             WordDrillTheme {
@@ -122,6 +160,7 @@ class MeScreenTest {
                         viewModel = viewModel,
                         settingsViewModel = settingsViewModel,
                         exportImportViewModel = exportImportViewModel,
+                        updateViewModel = updateViewModel,
                     )
                 }
             }
@@ -135,6 +174,8 @@ class MeScreenTest {
         composeRule.onNodeWithText("今日刷卡").assertIsDisplayed()
         composeRule.onNodeWithText("累计刷卡").assertIsDisplayed()
         composeRule.onNodeWithText("测试词书").assertIsDisplayed()
+        // A book with no finished pass yet shows no completion line.
+        composeRule.onNodeWithText("已刷完 0 遍").assertDoesNotExist()
     }
 
     @Test
@@ -202,6 +243,20 @@ class MeScreenTest {
         assertThat(state.bookName).isEqualTo("另一本")
     }
 
+    // --- Completion count in the stats card (#57) ---
+
+    @Test
+    fun statsCard_showsCompletionCount_ofCurrentBook() = runBlocking {
+        repeat(2) { db.bookDao().incrementCompletionCount(bookId) }
+
+        val state = stableState(vm())
+        assertThat(state.completionCount).isEqualTo(2)
+
+        renderWithVm(vm())
+        composeRule.onNodeWithText("已刷完 2 遍").assertIsDisplayed()
+        Unit
+    }
+
     @Test
     fun settingsGroups_showDisplayNavigationGeneralLabels() {
         renderWithVm(vm())
@@ -209,6 +264,8 @@ class MeScreenTest {
         composeRule.onNodeWithText("导航").assertIsDisplayed()
         composeRule.onNodeWithText("通用", substring = false)
         composeRule.onNodeWithText("隐藏音标").assertIsDisplayed()
+        // The phonetic preference row (issue #58) renders in the display group too.
+        composeRule.onNodeWithText("音标偏好").performScrollTo().assertIsDisplayed()
         // The CI emulator viewport is shorter: assert the top-bar icon before any
         // performScrollTo moves it off screen, and scroll below-fold rows into view.
         composeRule.onNodeWithContentDescription("主题").assertIsDisplayed()
@@ -217,6 +274,62 @@ class MeScreenTest {
         composeRule.onNodeWithText("导出数据")
         composeRule.onNodeWithText("导入数据")
         composeRule.onNodeWithText("关于", substring = false)
+    }
+
+    @Test
+    fun toggleRow_tapOnTheLabelTogglesTheSetting() = runBlocking {
+        settings.setHidePhonetic(false)
+        renderWithVm(vm())
+        // A tap on the label toggles the row.
+        composeRule.onNodeWithText("隐藏音标").performScrollTo().performClick()
+        assertThat(settings.hidePhonetic.first { it }).isTrue()
+        composeRule.onNodeWithText("隐藏音标").performClick()
+        assertThat(settings.hidePhonetic.first { !it }).isFalse()
+        Unit
+    }
+
+    @Test
+    fun deckOrderingRow_inDisplayGroup_defaultsToAlphabetical_thenCyclesToShuffled() = runBlocking {
+        settings.setDeckOrdering(DeckOrdering.ALPHABETICAL)
+        renderWithVm(vm())
+        composeRule.onNodeWithText("单词顺序").performScrollTo().assertIsDisplayed()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("字母顺序", substring = false).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Tapping cycles to shuffled and persists the global setting (ADR 0002).
+        composeRule.onNodeWithText("单词顺序").performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("随机顺序", substring = false).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertThat(runBlocking { settings.deckOrdering.first() }).isEqualTo(DeckOrdering.SHUFFLED)
+        Unit
+    }
+
+    @Test
+    fun phoneticPreferenceRow_defaultsToAmerican_thenCyclesAndPersists() = runBlocking {
+        settings.setPhoneticPreference(PhoneticPreference.US)
+        renderWithVm(vm())
+        composeRule.onNodeWithText("音标偏好").performScrollTo().assertIsDisplayed()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("美式", substring = false).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Tapping cycles US -> BOTH -> UK and persists the global setting (issue #58).
+        composeRule.onNodeWithText("音标偏好").performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("英美", substring = false).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertThat(runBlocking { settings.phoneticPreference.first() })
+            .isEqualTo(PhoneticPreference.BOTH)
+
+        composeRule.onNodeWithText("音标偏好").performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("英式", substring = false).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertThat(runBlocking { settings.phoneticPreference.first() })
+            .isEqualTo(PhoneticPreference.UK)
+        Unit
     }
 
     @Test
@@ -252,8 +365,27 @@ class MeScreenTest {
         composeRule.onNodeWithText("关于", substring = false).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("关于 WordDrill").assertIsDisplayed()
-        composeRule.onNodeWithText("WordDrill", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("版本 0.2.1").assertIsDisplayed()
+        composeRule.onNodeWithText("版本 0.3.0").assertIsDisplayed()
+    }
+
+    @Test
+    fun aboutDialog_showsStructuredFacts_notProseParagraph() {
+        renderWithVm(vm())
+        composeRule.onNodeWithText("关于", substring = false).performScrollTo()
+        composeRule.onNodeWithText("关于", substring = false).performClick()
+        composeRule.waitForIdle()
+        // Three label/value fact pairs replace the old provenance paragraph.
+        composeRule.onNodeWithText("词表来源", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("教育部 2016 版四六级考试大纲", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("词形说明", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("同一单词的不同拼写均已收录", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("词数说明", substring = false).assertIsDisplayed()
+        // The count value is manually broken into three short lines, each its own
+        // Text node.
+        composeRule.onNodeWithText("由于官方词表对拼写相同的词重复计数", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("因此词数略少于官方数字", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("但收录词汇与考试大纲完全一致", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("词表来自教育部考试中心", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -262,11 +394,11 @@ class MeScreenTest {
         composeRule.onNodeWithText("导出数据").performScrollTo()
         composeRule.onNodeWithText("导出数据").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("将整库（词条池、词书、刷卡日志）导出为 JSON 文件，用于换机迁移。").assertIsDisplayed()
+        composeRule.onNodeWithText("换机后导入即可恢复").assertIsDisplayed()
         composeRule.onNodeWithText("可选昵称标签").assertIsDisplayed()
         composeRule.onNodeWithText("取消", substring = false).performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("将整库（词条池、词书、刷卡日志）导出为 JSON 文件，用于换机迁移。").assertIsNotDisplayed()
+        composeRule.onNodeWithText("换机后导入即可恢复").assertIsNotDisplayed()
     }
 
     @Test
@@ -276,7 +408,7 @@ class MeScreenTest {
         composeRule.onNodeWithText("导入数据").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("确认导入").assertIsDisplayed()
-        composeRule.onNodeWithText("导入将覆盖当前所有数据，此操作不可撤销。").assertIsDisplayed()
+        composeRule.onNodeWithText("当前全部数据被替换为文件中的数据").assertIsDisplayed()
         composeRule.onNodeWithText("覆盖导入").assertIsDisplayed()
         composeRule.onNodeWithText("取消", substring = false).performClick()
         composeRule.waitForIdle()
@@ -326,6 +458,7 @@ class MeScreenTest {
                         viewModel = vm(),
                         settingsViewModel = settingsHolder.value,
                         exportImportViewModel = exportImportVm(),
+                        updateViewModel = updateVm(),
                     )
                 }
             }
@@ -357,5 +490,113 @@ class MeScreenTest {
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodesWithText("30.0 秒").fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    // --- Manual check-update row (#59) ---
+
+    private fun awaitShown(text: String, substring: Boolean = true) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText(text, substring = substring)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(text, substring = substring).assertIsDisplayed()
+    }
+
+    private fun awaitGone(text: String, substring: Boolean = true) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText(text, substring = substring)
+                .fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithText(text, substring = substring).assertDoesNotExist()
+    }
+
+    @Test
+    fun checkUpdateRow_rendersInGeneralGroup() {
+        renderWithVm(vm())
+        composeRule.onNodeWithText("检查更新", substring = false).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun checkUpdateRow_noUpdate_showsUpToDateDialog() {
+        renderWithVm(vm(), updateViewModel = updateVm(FakeUpdateChecker(UpdateCheckResult.UpToDate)))
+
+        composeRule.onNodeWithText("检查更新", substring = false).performScrollTo().performClick()
+
+        // The result lands in the standard dialog: message plus a single OK button.
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithText("已是最新版本", substring = false)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("已是最新版本", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("发现新版本").assertDoesNotExist()
+        composeRule.onNodeWithText("确定", substring = false).performClick()
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithText("已是最新版本", substring = false)
+                .fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
+    fun checkUpdateRow_updateAvailable_opensUpdateDialog() {
+        val release = ReleaseInfo(
+            version = "0.3.0",
+            notes = "修复与改进",
+            apkUrl = "https://example.com/worddrill-v0.3.0.apk",
+        )
+        renderWithVm(
+            vm(),
+            updateViewModel = updateVm(FakeUpdateChecker(UpdateCheckResult.UpdateAvailable(release))),
+        )
+
+        composeRule.onNodeWithText("检查更新", substring = false).performScrollTo().performClick()
+
+        awaitShown("发现新版本", substring = false)
+        awaitShown("版本 0.3.0", substring = false)
+        awaitShown("立即更新", substring = false)
+        composeRule.onNodeWithText("暂不更新", substring = false).performClick()
+        awaitGone("发现新版本", substring = false)
+    }
+
+    @Test
+    fun checkUpdateRow_failure_showsErrorDialog() {
+        renderWithVm(
+            vm(),
+            updateViewModel = updateVm(
+                FakeUpdateChecker(UpdateCheckResult.CheckFailed(R.string.update_error_generic)),
+            ),
+        )
+
+        composeRule.onNodeWithText("检查更新", substring = false).performScrollTo().performClick()
+
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithText("无法连接 GitHub", substring = false)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("无法连接 GitHub", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("发现新版本").assertDoesNotExist()
+        composeRule.onNodeWithText("确定", substring = false).performClick()
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithText("无法连接 GitHub", substring = false)
+                .fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
+    fun checkUpdateRow_tapAfterLaunchCheck_refetches() = runBlocking {
+        val checker = FakeUpdateChecker(UpdateCheckResult.UpToDate)
+        val cache = UpdateCheckCache()
+        // The activity-scoped launch ViewModel fetched first and cached its result;
+        // the manual row still bypasses the cache and fetches again (reopened #59).
+        updateVm(checker, cache).checkForUpdate()
+        renderWithVm(vm(), updateViewModel = updateVm(checker, cache))
+
+        composeRule.onNodeWithText("检查更新", substring = false).performScrollTo().performClick()
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithText("已是最新版本", substring = false)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertThat(checker.calls).isEqualTo(2)
+        Unit
     }
 }

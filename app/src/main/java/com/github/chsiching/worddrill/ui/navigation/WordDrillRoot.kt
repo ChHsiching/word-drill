@@ -85,6 +85,7 @@ fun WordDrillRoot(modifier: Modifier = Modifier) {
     val navStyle by settingsViewModel.navStyle.collectAsStateWithLifecycle()
     val compactNav by settingsViewModel.compactNav.collectAsStateWithLifecycle()
     val hidePhonetic by settingsViewModel.hidePhonetic.collectAsStateWithLifecycle()
+    val phoneticPreference by settingsViewModel.phoneticPreference.collectAsStateWithLifecycle()
 
     val overlayViewModel: AutoAdvanceOverlayViewModel = hiltViewModel()
     val dwellFraction by overlayViewModel.fraction.collectAsStateWithLifecycle()
@@ -119,6 +120,8 @@ fun WordDrillRoot(modifier: Modifier = Modifier) {
                     locked = drillLocked,
                     onToggleLock = { drillLocked = !drillLocked },
                     hidePhonetic = hidePhonetic,
+                    phoneticPreference = phoneticPreference,
+                    onSwitchBook = { navigateTo(TopDestination.Library.route) },
                 )
             }
             composable(TopDestination.Library.route) {
@@ -130,7 +133,11 @@ fun WordDrillRoot(modifier: Modifier = Modifier) {
                 route = WORD_LIST_ROUTE,
                 arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
             ) {
-                WordListScreen(onBack = { navController.popBackStack() })
+                WordListScreen(
+                    onBack = { navController.popBackStack() },
+                    hidePhonetic = hidePhonetic,
+                    phoneticPreference = phoneticPreference,
+                )
             }
             composable(TopDestination.Me.route) {
                 MeScreen(onNavigateToRecycleBin = { navController.navigate(RECYCLE_BIN_ROUTE) })

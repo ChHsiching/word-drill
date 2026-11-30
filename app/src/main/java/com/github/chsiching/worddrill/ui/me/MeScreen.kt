@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -57,23 +58,32 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.chsiching.worddrill.BuildConfig
 import com.github.chsiching.worddrill.R
+import com.github.chsiching.worddrill.data.settings.DeckOrdering
 import com.github.chsiching.worddrill.data.settings.DwellInterval
 import com.github.chsiching.worddrill.data.settings.NavStyle
+import com.github.chsiching.worddrill.data.settings.PhoneticPreference
 import com.github.chsiching.worddrill.data.settings.ThemeMode
 import com.github.chsiching.worddrill.ui.theme.DialogButton
 import com.github.chsiching.worddrill.ui.theme.DialogButtonStyle
+import com.github.chsiching.worddrill.ui.theme.DialogFact
+import com.github.chsiching.worddrill.ui.theme.DialogFacts
 import com.github.chsiching.worddrill.ui.theme.DialogTextField
 import com.github.chsiching.worddrill.ui.theme.LocalThemeRevealTrigger
 import com.github.chsiching.worddrill.ui.theme.WordDrillDialog
 import com.github.chsiching.worddrill.ui.theme.wordDrillColors
 import com.github.chsiching.worddrill.ui.theme.wordDrillTypography
+import com.github.chsiching.worddrill.update.UpdateDialogHost
+import com.github.chsiching.worddrill.update.UpdateUiState
+import com.github.chsiching.worddrill.update.UpdateViewModel
 import kotlinx.coroutines.delay
 
 @Composable
@@ -83,14 +93,18 @@ fun MeScreen(
     viewModel: MeViewModel = hiltViewModel(),
     settingsViewModel: SettingsViewModel = hiltViewModel(),
     exportImportViewModel: ExportImportViewModel = hiltViewModel(),
+    updateViewModel: UpdateViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val themeMode by settingsViewModel.themeMode.collectAsStateWithLifecycle()
     val hidePhonetic by settingsViewModel.hidePhonetic.collectAsStateWithLifecycle()
+    val phoneticPreference by settingsViewModel.phoneticPreference.collectAsStateWithLifecycle()
     val navStyle by settingsViewModel.navStyle.collectAsStateWithLifecycle()
     val compactNav by settingsViewModel.compactNav.collectAsStateWithLifecycle()
     val dwellInterval by settingsViewModel.dwellInterval.collectAsStateWithLifecycle()
+    val deckOrdering by settingsViewModel.deckOrdering.collectAsStateWithLifecycle()
     val exportStatus by exportImportViewModel.status.collectAsStateWithLifecycle()
+    val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     var showAbout by remember { mutableStateOf(false) }
 
     Column(
@@ -134,9 +148,19 @@ fun MeScreen(
                 onToggle = settingsViewModel::setHidePhonetic,
             )
             InGroupSeparator()
+            PhoneticPreferenceRow(
+                current = phoneticPreference,
+                onClick = settingsViewModel::cyclePhoneticPreference,
+            )
+            InGroupSeparator()
             DwellIntervalRow(
                 value = dwellInterval,
                 onValueChange = settingsViewModel::setDwellInterval,
+            )
+            InGroupSeparator()
+            DeckOrderingRow(
+                current = deckOrdering,
+                onClick = settingsViewModel::cycleDeckOrdering,
             )
         }
 
@@ -168,8 +192,30 @@ fun MeScreen(
                 onClick = onNavigateToRecycleBin,
             )
             InGroupSeparator()
+            DataRow(
+                label = stringResource(R.string.me_setting_check_update),
+                onClick = updateViewModel::manualCheck,
+            )
+            InGroupSeparator()
             AboutRow(onClick = { showAbout = true })
         }
+    }
+
+    // The update dialog for a manual check with something to install; the launch
+    // check's dialog still comes from UpdateGate in MainActivity.
+    UpdateDialogHost(viewModel = updateViewModel)
+
+    // Manual-check results (up to date / network error) in the standard dialog.
+    when (val current = updateState) {
+        is UpdateUiState.UpToDate -> UpdateResultDialog(
+            message = stringResource(R.string.update_up_to_date),
+            onDismiss = updateViewModel::dismissNotice,
+        )
+        is UpdateUiState.Notice -> UpdateResultDialog(
+            message = stringResource(current.messageRes),
+            onDismiss = updateViewModel::dismissNotice,
+        )
+        else -> Unit
     }
 
     if (showAbout) {
@@ -208,6 +254,17 @@ private fun StatsCard(state: MeStatsUiState, modifier: Modifier = Modifier) {
                 percent = state.percent,
                 modifier = Modifier.padding(top = 28.dp),
             )
+
+            // Per-book completion count (GLOSSARY.md); only a book with at least one
+            // finished pass has anything to say here.
+            if (state.completionCount > 0) {
+                Text(
+                    text = stringResource(R.string.me_completion_count, state.completionCount),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
 
             Box(
                 modifier = Modifier
@@ -332,11 +389,17 @@ private fun InGroupSeparator() {
     )
 }
 
+/** Switch row. The whole row toggles. The label is most of its width and is where a finger lands. */
 @Composable
 private fun ToggleRow(label: String, on: Boolean, onToggle: (Boolean) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .toggleable(
+                value = on,
+                role = Role.Switch,
+                onValueChange = onToggle,
+            )
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -346,12 +409,15 @@ private fun ToggleRow(label: String, on: Boolean, onToggle: (Boolean) -> Unit) {
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
-        Toggle(on = on, onClick = { onToggle(!on) })
+        Toggle(on = on)
     }
 }
 
+/** Settings row with a label, the current value, and a chevron; tapping cycles the
+ *  setting. Shared anatomy of the nav-style, deck-ordering, and phonetic-preference
+ *  rows. */
 @Composable
-private fun NavStyleRow(current: NavStyle, onClick: () -> Unit) {
+private fun SettingValueRow(label: String, value: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -360,15 +426,13 @@ private fun NavStyleRow(current: NavStyle, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = stringResource(R.string.me_setting_nav_style),
+            text = label,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
         Text(
-            text = stringResource(
-                if (current == NavStyle.PILL) R.string.me_setting_nav_style_pill else R.string.me_setting_nav_style_bar
-            ),
+            text = value,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -379,6 +443,54 @@ private fun NavStyleRow(current: NavStyle, onClick: () -> Unit) {
             modifier = Modifier.size(18.dp),
         )
     }
+}
+
+@Composable
+private fun NavStyleRow(current: NavStyle, onClick: () -> Unit) {
+    SettingValueRow(
+        label = stringResource(R.string.me_setting_nav_style),
+        value = stringResource(
+            if (current == NavStyle.PILL) R.string.me_setting_nav_style_pill else R.string.me_setting_nav_style_bar
+        ),
+        onClick = onClick,
+    )
+}
+
+/** Deck ordering (GLOSSARY.md, ADR 0002): global alphabetical / shuffled two-state
+ *  row in the display group. Tapping cycles; the change takes effect on the next
+ *  book open. */
+@Composable
+private fun DeckOrderingRow(current: DeckOrdering, onClick: () -> Unit) {
+    SettingValueRow(
+        label = stringResource(R.string.me_setting_deck_ordering),
+        value = stringResource(
+            if (current == DeckOrdering.ALPHABETICAL) {
+                R.string.me_setting_deck_ordering_alphabetical
+            } else {
+                R.string.me_setting_deck_ordering_shuffled
+            }
+        ),
+        onClick = onClick,
+    )
+}
+
+/** Phonetic preference (GLOSSARY.md, issue #58): global UK / US / both row in the
+ *  display group, next to the hide-phonetic toggle. Tapping cycles; the card
+ *  resolves variants per word at render time, falling back to the available
+ *  variant (ADR 0003). */
+@Composable
+private fun PhoneticPreferenceRow(current: PhoneticPreference, onClick: () -> Unit) {
+    SettingValueRow(
+        label = stringResource(R.string.me_setting_phonetic_preference),
+        value = stringResource(
+            when (current) {
+                PhoneticPreference.UK -> R.string.me_setting_phonetic_preference_uk
+                PhoneticPreference.US -> R.string.me_setting_phonetic_preference_us
+                PhoneticPreference.BOTH -> R.string.me_setting_phonetic_preference_both
+            }
+        ),
+        onClick = onClick,
+    )
 }
 
 /** Test tag on the dwell-interval slider so instrumented tests can locate the control. */
@@ -601,14 +713,29 @@ private fun DataSection(
         WordDrillDialog(
             onDismissRequest = { showExportDialog = false },
             title = stringResource(R.string.me_export_title),
-            message = stringResource(R.string.me_export_message),
             content = {
-                DialogTextField(
-                    value = nicknameInput,
-                    onValueChange = { nicknameInput = it },
-                    label = stringResource(R.string.me_export_nickname_hint),
-                    singleLine = true,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    DialogFacts {
+                        DialogFact(
+                            label = stringResource(R.string.me_export_fact_scope_label),
+                            lines = listOf(stringResource(R.string.me_export_fact_scope_line)),
+                        )
+                        DialogFact(
+                            label = stringResource(R.string.me_export_fact_format_label),
+                            lines = listOf(stringResource(R.string.me_export_fact_format_line)),
+                        )
+                        DialogFact(
+                            label = stringResource(R.string.me_export_fact_use_label),
+                            lines = listOf(stringResource(R.string.me_export_fact_use_line)),
+                        )
+                    }
+                    DialogTextField(
+                        value = nicknameInput,
+                        onValueChange = { nicknameInput = it },
+                        label = stringResource(R.string.me_export_nickname_hint),
+                        singleLine = true,
+                    )
+                }
             },
             buttons = {
                 DialogButton(
@@ -633,20 +760,32 @@ private fun DataSection(
         WordDrillDialog(
             onDismissRequest = { showImportDialog = false },
             title = stringResource(R.string.me_import_title),
-            message = stringResource(R.string.me_import_message),
+            content = {
+                DialogFacts {
+                    DialogFact(
+                        label = stringResource(R.string.me_import_fact_effect_label),
+                        lines = listOf(stringResource(R.string.me_import_fact_effect_line)),
+                    )
+                    DialogFact(
+                        label = stringResource(R.string.me_import_fact_undo_label),
+                        lines = listOf(stringResource(R.string.me_import_fact_undo_line)),
+                    )
+                }
+            },
             buttons = {
                 DialogButton(
                     text = stringResource(R.string.me_cancel),
                     onClick = { showImportDialog = false },
                     style = DialogButtonStyle.Cancel,
                 )
+                // Overwriting every existing record is as destructive as a delete.
                 DialogButton(
                     text = stringResource(R.string.me_import_confirm),
                     onClick = {
                         showImportDialog = false
                         importLauncher.launch(arrayOf("application/json", "*/*"))
                     },
-                    style = DialogButtonStyle.Primary,
+                    style = DialogButtonStyle.Destructive,
                 )
             },
         )
@@ -701,6 +840,23 @@ private fun AboutRow(onClick: () -> Unit) {
     }
 }
 
+/** Manual check-update result (up to date / network error) in the app's standard dialog. */
+@Composable
+private fun UpdateResultDialog(message: String, onDismiss: () -> Unit) {
+    WordDrillDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.me_setting_check_update),
+        message = message,
+        buttons = {
+            DialogButton(
+                text = stringResource(R.string.library_confirm),
+                onClick = onDismiss,
+                style = DialogButtonStyle.Primary,
+            )
+        },
+    )
+}
+
 @Composable
 private fun StatusLine(status: ExportImportStatus, onClear: () -> Unit) {
     when (status) {
@@ -747,7 +903,6 @@ private fun AboutDialog(onDismiss: () -> Unit) {
     WordDrillDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.me_about_title),
-        message = stringResource(R.string.me_about_app_name),
         content = {
             Text(
                 text = stringResource(R.string.me_about_version, BuildConfig.VERSION_NAME),
@@ -756,6 +911,29 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
+            // Structured label/value facts (owner direction: no prose blobs). The
+            // count value's lines are broken manually in the string resource.
+            DialogFacts {
+                DialogFact(
+                    label = stringResource(R.string.me_about_fact_source_label),
+                    lines = listOf(stringResource(R.string.me_about_fact_source_value)),
+                )
+                DialogFact(
+                    label = stringResource(R.string.me_about_fact_form_label),
+                    lines = listOf(stringResource(R.string.me_about_fact_form_value)),
+                )
+                DialogFact(
+                    label = stringResource(R.string.me_about_fact_count_label),
+                    // Manually broken short lines (owner direction): each line is
+                    // its own Text so no line can auto-wrap into an orphan.
+                    lines = listOf(
+                        stringResource(R.string.me_about_fact_count_line1),
+                        stringResource(R.string.me_about_fact_count_line2),
+                        stringResource(R.string.me_about_fact_count_line3),
+                        stringResource(R.string.me_about_fact_count_line4),
+                    ),
+                )
+            }
         },
         buttons = {
             DialogButton(

@@ -24,7 +24,7 @@ import com.github.chsiching.worddrill.data.local.entity.Word
         SwipeLog::class,
         DictionaryEntry::class,
     ],
-    version = 5,
+    version = 7,
     exportSchema = false,
 )
 abstract class WordDrillDatabase : RoomDatabase() {
@@ -82,6 +82,23 @@ abstract class WordDrillDatabase : RoomDatabase() {
                 db.execSQL(
                     "ALTER TABLE book ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0"
                 )
+            }
+        }
+
+        // Same Room schema-match constraint: INTEGER NOT NULL DEFAULT 0 must match
+        // codegen for a non-null Int.
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE book ADD COLUMN completionCount INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
+        // Nullable column, so a plain ALTER TABLE suffices; existing rows keep NULL.
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE dictionary ADD COLUMN phoneticUs TEXT")
             }
         }
     }

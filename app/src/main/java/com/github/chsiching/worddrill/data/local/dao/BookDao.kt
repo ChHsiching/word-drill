@@ -79,6 +79,40 @@ interface BookDao {
     @Query("UPDATE book_word SET skipped = 0 WHERE wordId = :wordId")
     suspend fun unskipWordEverywhere(wordId: Long)
 
+    @Query("UPDATE book_word SET skipped = 0 WHERE bookId = :bookId")
+    suspend fun unskipAllInBook(bookId: Long)
+
+    /** Drops the review book's links to [bookId]'s words that are no longer skipped
+     *  anywhere; a word still skipped in another book must stay in the review book
+     *  (GLOSSARY.md, review book). Run after [unskipAllInBook], inside the caller's
+     *  transaction, so the NOT IN subquery sees the un-skipped state. */
+    @Query(
+        """
+        DELETE FROM book_word WHERE bookId = :reviewBookId
+        AND wordId IN (SELECT wordId FROM book_word WHERE bookId = :bookId)
+        AND wordId NOT IN (SELECT wordId FROM book_word WHERE skipped = 1)
+        """
+    )
+    suspend fun removeReviewLinksOfBookWords(reviewBookId: Long, bookId: Long)
+
+    /** Same contract as [removeReviewLinksOfBookWords], but for an explicit word set
+     *  (words a preset refresh just unlinked) instead of a book's current links. Run
+     *  after the unlinks, inside the caller's transaction. */
+    @Query(
+        """
+        DELETE FROM book_word WHERE bookId = :reviewBookId
+        AND wordId IN (:wordIds)
+        AND wordId NOT IN (SELECT wordId FROM book_word WHERE skipped = 1)
+        """
+    )
+    suspend fun removeReviewLinksOfWords(reviewBookId: Long, wordIds: List<Long>)
+
+    @Query("SELECT wordId FROM book_word WHERE bookId = :bookId")
+    suspend fun getWordIdsInBook(bookId: Long): List<Long>
+
+    @Query("DELETE FROM book_word WHERE bookId = :bookId AND wordId IN (:wordIds)")
+    suspend fun unlinkWords(bookId: Long, wordIds: List<Long>)
+
     @Query("UPDATE book_word SET deleted = :deleted WHERE bookId = :bookId AND wordId = :wordId")
     suspend fun setDeleted(bookId: Long, wordId: Long, deleted: Boolean)
 
@@ -103,6 +137,14 @@ interface BookDao {
 
     @Query("UPDATE book SET deleted = 0 WHERE bookId = :bookId")
     suspend fun restoreBook(bookId: Long)
+
+    /** One completed pass (GLOSSARY.md, completion count); callers increment once per
+     *  completion-card appearance. */
+    @Query("UPDATE book SET completionCount = completionCount + 1 WHERE bookId = :bookId")
+    suspend fun incrementCompletionCount(bookId: Long)
+
+    @Query("SELECT completionCount FROM book WHERE bookId = :bookId")
+    fun observeCompletionCount(bookId: Long): Flow<Int>
 
     @Query("SELECT * FROM book WHERE deleted = 1 ORDER BY name ASC")
     fun observeDeletedBooks(): Flow<List<Book>>

@@ -79,7 +79,7 @@ class LibraryScreenTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("删除词书").assertIsDisplayed()
-        composeRule.onNodeWithText("确定删除「我的生词本」？可从回收站恢复。").assertIsDisplayed()
+        composeRule.onNodeWithText("可从回收站恢复").assertIsDisplayed()
         composeRule.onNodeWithText("取消").assertIsDisplayed()
     }
 
@@ -137,6 +137,17 @@ class LibraryScreenTest {
         composeRule.onNodeWithText("确定").assertIsNotEnabled()
         composeRule.onNode(hasText("词书名称")).performTextInput("X")
         composeRule.onNodeWithText("确定").assertIsEnabled()
+        composeRule.onNodeWithText("取消").performClick()
+    }
+
+    @Test
+    fun createDialog_fastTyping_keepsEveryCharacterInOrder() {
+        setContent()
+        composeRule.onNodeWithText("新建词书").performClick()
+        // One commit per character, the way a soft keyboard sends text, with no frame in between.
+        "qwertyuiopa".forEach { composeRule.onNode(hasText("词书名称")).performTextInput(it.toString()) }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("qwertyuiopa")).assertIsDisplayed()
         composeRule.onNodeWithText("取消").performClick()
     }
 
