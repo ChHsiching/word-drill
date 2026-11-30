@@ -188,6 +188,21 @@ fun DrillScreen(
         onStopPlayback = viewModel::stopAutoAdvance,
     )
 
+    // What the top-bar action did, said once in the slot of the book name: a skip moves the
+    // word to the review book and a restore returns it, and the card alone shows neither.
+    // It lives here, above the pager, so it survives the deck changing under the pager,
+    // including the last word of the review book leaving it empty.
+    var notice by remember { mutableStateOf<String?>(null) }
+    var noticeTick by remember { mutableIntStateOf(0) }
+    val skippedNotice = stringResource(R.string.drill_notice_skipped)
+    val restoredNotice = stringResource(R.string.drill_notice_restored)
+    LaunchedEffect(noticeTick) {
+        if (noticeTick > 0) {
+            delay(TOP_BAR_NOTICE_MS)
+            notice = null
+        }
+    }
+
     when (val state = uiState) {
         DrillUiState.Loading -> LoadingCard(modifier)
         // The empty deck keeps the header (book name, 0 / 0, action label, lock) with
@@ -195,7 +210,7 @@ fun DrillScreen(
         // ViewModel guards them on the Ready state.
         is DrillUiState.Empty -> Column(modifier = modifier.fillMaxSize()) {
             DrillTopBar(
-                bookName = state.bookName,
+                bookName = notice ?: state.bookName,
                 counter = "0 / 0",
                 locked = locked,
                 onToggleLock = onToggleLock,
@@ -223,13 +238,22 @@ fun DrillScreen(
         is DrillUiState.Ready -> key(state.bookId, state.deckGeneration) {
             DrillPager(
                 bookName = state.bookName,
+                topBarStatus = notice,
                 cards = state.cards,
                 initialPage = state.initialPageIndex,
                 completionCount = state.completionCount,
                 onPageSettled = viewModel::onPageSettled,
-                onSkip = { page -> viewModel.skipCurrentWord(page) },
+                onSkip = { page ->
+                    viewModel.skipCurrentWord(page)
+                    notice = skippedNotice
+                    noticeTick++
+                },
                 isReviewBook = state.isReviewBook,
-                onRestore = { page -> viewModel.restoreCurrentWord(page) },
+                onRestore = { page ->
+                    viewModel.restoreCurrentWord(page)
+                    notice = restoredNotice
+                    noticeTick++
+                },
                 onRestartBook = viewModel::restartBook,
                 onSwitchBook = onSwitchBook,
                 locked = locked,
@@ -255,6 +279,8 @@ internal fun DrillPager(
     /** Completed passes before the one the completion card is showing (the settle
      *  handler bumps it once the card is reached). */
     completionCount: Int,
+    /** Shown in the slot of the book name while it is set, else the book name. */
+    topBarStatus: String? = null,
     onPageSettled: (previousPage: Int, currentPage: Int) -> Unit,
     onSkip: (currentPage: Int) -> Unit,
     isReviewBook: Boolean,
@@ -289,23 +315,10 @@ internal fun DrillPager(
         advance.collect { target -> pagerState.animateScrollToPage(target) }
     }
 
-    // What the top-bar action did, said once in the book-name slot: a skip moves the word to
-    // the review book and a restore returns it, and the card alone shows neither.
-    var notice by remember { mutableStateOf<String?>(null) }
-    var noticeTick by remember { mutableIntStateOf(0) }
-    val skippedNotice = stringResource(R.string.drill_notice_skipped)
-    val restoredNotice = stringResource(R.string.drill_notice_restored)
-    LaunchedEffect(noticeTick) {
-        if (noticeTick > 0) {
-            delay(TOP_BAR_NOTICE_MS)
-            notice = null
-        }
-    }
-
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             DrillTopBar(
-                bookName = notice ?: bookName,
+                bookName = topBarStatus ?: bookName,
                 // The completion page keeps the last card's counter (N / N): it is not
                 // a card position.
                 counter = "${(pagerState.currentPage + 1).coerceAtMost(cards.size)} / ${cards.size}",
@@ -313,14 +326,7 @@ internal fun DrillPager(
                 onToggleLock = onToggleLock,
                 isReviewBook = isReviewBook,
                 onAction = {
-                    if (isReviewBook) {
-                        onRestore(pagerState.currentPage)
-                        notice = restoredNotice
-                    } else {
-                        onSkip(pagerState.currentPage)
-                        notice = skippedNotice
-                    }
-                    noticeTick++
+                    if (isReviewBook) onRestore(pagerState.currentPage) else onSkip(pagerState.currentPage)
                 },
             )
 
