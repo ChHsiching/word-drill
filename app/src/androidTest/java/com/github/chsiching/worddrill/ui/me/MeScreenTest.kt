@@ -261,14 +261,14 @@ class MeScreenTest {
     fun settingsGroups_showDisplayNavigationGeneralLabels() {
         renderWithVm(vm())
         composeRule.onNodeWithText("显示").assertIsDisplayed()
-        composeRule.onNodeWithText("导航").assertIsDisplayed()
-        composeRule.onNodeWithText("通用", substring = false)
         composeRule.onNodeWithText("隐藏音标").assertIsDisplayed()
-        // The phonetic preference row (issue #58) renders in the display group too.
-        composeRule.onNodeWithText("音标偏好").performScrollTo().assertIsDisplayed()
         // The CI emulator viewport is shorter: assert the top-bar icon before any
         // performScrollTo moves it off screen, and scroll below-fold rows into view.
         composeRule.onNodeWithContentDescription("主题").assertIsDisplayed()
+        composeRule.onNodeWithText("导航").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("通用", substring = false)
+        // The phonetic preference row (issue #58) renders in the display group too.
+        composeRule.onNodeWithText("音标偏好").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("导航栏风格").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("简约导航").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("导出数据")

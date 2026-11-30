@@ -1,5 +1,6 @@
 package com.github.chsiching.worddrill.ui.drill
 
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +19,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -98,6 +101,20 @@ class DrillScreenTest {
         // E2e defect (the "up" card): six long senses still measured ~600dp at the
         // 12sp shrink floors, so the last senses were drawn under the floating nav
         // and could not be read. Past the floors the block is capped and scrolls.
+        assertExtremeSenseBlockClearsNavZone(Modifier, 0.dp)
+    }
+
+    @Test
+    fun wordWithExtremeSense_shortWindow_blockClearsTheNavZone() {
+        // CI runs on a 320x640dp screen, where a fixed 300dp block reached into the
+        // nav zone. The cap follows the room the card has; the window height is
+        // fixed here so the check holds on every device.
+        assertExtremeSenseBlockClearsNavZone(Modifier.height(560.dp), 560.dp)
+    }
+
+    /** A card with one extreme sense: its sense block ends 120dp above the bottom of
+     *  its window (`windowHeight` 0 means the whole root) and scrolls to its end. */
+    private fun assertExtremeSenseBlockClearsNavZone(pagerModifier: Modifier, windowHeight: Dp) {
         val tail = "最后一句结束标记"
         runBlocking {
             val bookId = db.bookDao().insert(Book(name = "极端释义词书", isPreset = false))
@@ -128,6 +145,7 @@ class DrillScreenTest {
                         hidePhonetic = false,
                         onToggleAutoAdvance = { },
                         advance = emptyFlow(),
+                        modifier = pagerModifier,
                     )
                 }
             }
@@ -135,13 +153,17 @@ class DrillScreenTest {
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodes(hasVerticalScroll).fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.waitForIdle()
         val block = composeRule.onNode(hasVerticalScroll)
 
-        // Capped: the block ends well above the bottom of the screen, clear of the
-        // nav zone, whatever the screen height.
-        val rootHeight = composeRule.onRoot().fetchSemanticsNode().boundsInRoot.height
+        // Capped: the block ends well above the bottom of the window, clear of the
+        // nav zone, whatever the window height.
+        val windowBottom = with(composeRule.density) {
+            if (windowHeight > 0.dp) windowHeight.toPx()
+            else composeRule.onRoot().fetchSemanticsNode().boundsInRoot.height
+        }
         val navZone = with(composeRule.density) { 120.dp.toPx() }
-        assertThat(block.fetchSemanticsNode().boundsInRoot.bottom).isLessThan(rootHeight - navZone)
+        assertThat(block.fetchSemanticsNode().boundsInRoot.bottom).isLessThan(windowBottom - navZone)
 
         // Scrollable: the sense is longer than the block, so the block has a
         // scroll range, and one scroll reaches its end.
