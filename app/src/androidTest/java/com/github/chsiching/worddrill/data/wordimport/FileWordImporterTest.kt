@@ -95,6 +95,25 @@ class FileWordImporterTest {
     }
 
     @Test
+    fun dictEntryWithOtherCasing_isStillFound() = runTest {
+        // The asset keeps the entry's casing; the row comes in lowercased. The exact lookup
+        // misses, the case-folding one must still find it.
+        dictImporter.importDictionary(
+            DictionaryWords(
+                source = "test",
+                words = listOf(DictionaryWords.Entry(word = "AIDS", phonetic = null, pos = "abbr.", meaning = "艾滋病")),
+            )
+        )
+
+        val file = txtFile("1,aids,,\n")
+        val summary = importer.import(uriOf(file), bookName = "我的", filenameDecoded = "test.csv")
+
+        assertThat(summary).isEqualTo(ImportSummary(success = 1, skipped = 0))
+        assertThat(db.wordDao().getSensesForWord(db.wordDao().getByText("aids")!!.wordId).map { it.meaning })
+            .containsExactly("艾滋病")
+    }
+
+    @Test
     fun dictMiss_fileOnlyPhonetic_posDefaultedToNoun_succeedsWithNoSenses() = runTest {
         val file = txtFile("1,lonelyword,/lp/,\n")
         val summary = importer.import(uriOf(file), bookName = "我的", filenameDecoded = "test.csv")

@@ -74,7 +74,11 @@ class FileWordImporter @Inject constructor(
                         skip(row.word)
                         return
                     }
-                    val dictEntries = dictionaryDao.findByWord(row.word.lowercase())
+                    val lookup = row.word.lowercase()
+                    // The exact lookup runs on the word index; the case-folding one scans the
+                    // dictionary, so it only runs for the rows the exact lookup misses.
+                    val dictEntries = dictionaryDao.findByWordExact(lookup)
+                        .ifEmpty { dictionaryDao.findByWord(lookup) }
                     if (dictEntries.isNotEmpty()) {
                         val phonetic = dictEntries.first().phonetic
                         val wordId = wordDao.findOrInsertWord(row.word, phonetic)
