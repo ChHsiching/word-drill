@@ -1,5 +1,6 @@
 package com.github.chsiching.worddrill.ui.navigation
 
+import android.os.Build
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -38,14 +40,25 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -103,6 +116,10 @@ fun WordDrillRoot(modifier: Modifier = Modifier) {
         }
     }
 
+    // The pages record into this layer as they draw. The floating nav pill draws it again,
+    // blurred, as the frosted glass the design draft asks for.
+    val pageLayer = rememberGraphicsLayer()
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -113,6 +130,10 @@ fun WordDrillRoot(modifier: Modifier = Modifier) {
             startDestination = TopDestination.Drill.route,
             modifier = Modifier
                 .fillMaxSize()
+                .drawWithContent {
+                    pageLayer.record { this@drawWithContent.drawContent() }
+                    drawLayer(pageLayer)
+                }
                 .statusBarsPadding(),
         ) {
             composable(TopDestination.Drill.route) {
@@ -153,6 +174,7 @@ fun WordDrillRoot(modifier: Modifier = Modifier) {
             compactNav = compactNav,
             hidden = currentRoute == TopDestination.Drill.route && drillLocked,
             onNavigate = navigateTo,
+            pageLayer = pageLayer,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
 
@@ -175,6 +197,7 @@ private fun BottomNavOverlay(
     compactNav: Boolean,
     hidden: Boolean,
     onNavigate: (String) -> Unit,
+    pageLayer: GraphicsLayer,
     modifier: Modifier = Modifier,
 ) {
     val pillAlpha by animateFloatAsState(
@@ -203,6 +226,7 @@ private fun BottomNavOverlay(
                 currentRoute = currentRoute,
                 compactNav = compactNav,
                 onNavigate = onNavigate,
+                pageLayer = pageLayer,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -234,10 +258,16 @@ private fun PillNav(
     currentRoute: String?,
     compactNav: Boolean,
     onNavigate: (String) -> Unit,
+    pageLayer: GraphicsLayer,
     modifier: Modifier = Modifier,
 ) {
     val selectedIndex = selectedTabIndexForRoute(currentRoute)
     val indicatorColor = MaterialTheme.colorScheme.onSurface
+    val surface = MaterialTheme.colorScheme.surface
+    // The frosted glass needs RenderEffect; older systems keep the translucent pill.
+    val frosted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    var pillBounds by remember { mutableStateOf(Rect.Zero) }
+    val blurPx = with(LocalDensity.current) { PillBlur.toPx() }
 
     var rowWidth by remember { mutableStateOf(0f) }
     val itemWidth = if (rowWidth > 0f) rowWidth / topDestinations.size else 0f
@@ -252,13 +282,25 @@ private fun PillNav(
     )
 
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+        color = if (frosted) Color.Transparent else surface.copy(alpha = 0.85f),
         shape = RoundedCornerShape(100.dp),
         shadowElevation = 4.dp,
         border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.wordDrillColors.separator),
-        modifier = modifier,
+        modifier = modifier.onGloballyPositioned { pillBounds = it.boundsInRoot() },
     ) {
-        Row(
+        Box {
+            if (frosted) {
+            FrostedBackdrop(
+                pageLayer = pageLayer,
+                origin = pillBounds.topLeft,
+                size = IntSize(pillBounds.width.roundToInt(), pillBounds.height.roundToInt()),
+                blurPx = blurPx,
+                pageColor = MaterialTheme.colorScheme.background,
+                tint = surface.copy(alpha = PILL_TINT_ALPHA),
+                modifier = Modifier.matchParentSize(),
+            )
+            }
+            Row(
             modifier = Modifier
                 .padding(6.dp)
                 .onGloballyPositioned { rowWidth = it.size.width.toFloat() }
@@ -283,6 +325,60 @@ private fun PillNav(
                 )
             }
         }
+        }
+    }
+}
+
+/** How far the frosted pill blurs the page behind it. Text under it dissolves into tone. */
+private val PillBlur = 30.dp
+
+/** The surface tint over the blurred page. */
+private const val PILL_TINT_ALPHA = 0.74f
+
+/** The frosted glass of the design draft, in three layers: the page's own background, opaque,
+ *  which hides the sharp text under the pill; a copy of the page, blurred, so only tone and
+ *  not letters come through; and the surface tint over both. The blur is laid out larger than
+ *  the pill on every side, so it has real pixels to sample at the pill's edge, and the pill's
+ *  shape clips what shows. The page layer's origin is the root's; [origin] is the pill's
+ *  place in it. */
+@Composable
+private fun FrostedBackdrop(
+    pageLayer: GraphicsLayer,
+    origin: Offset,
+    size: IntSize,
+    blurPx: Float,
+    pageColor: Color,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    if (size == IntSize.Zero) return
+    val grow = blurPx.roundToInt()
+    // Larger than the pill by the blur on every side, whatever the parent allows.
+    val blurWidth = (size.width + 2 * grow).coerceAtLeast(0)
+    val blurHeight = (size.height + 2 * grow).coerceAtLeast(0)
+    Box(modifier.background(pageColor)) {
+        Spacer(
+            modifier = Modifier
+                .layout { measurable, _ ->
+                    val placeable = measurable.measure(Constraints.fixed(blurWidth, blurHeight))
+                    layout(blurWidth, blurHeight) { placeable.place(0, 0) }
+                }
+                .offset { IntOffset(-grow, -grow) }
+                .graphicsLayer {
+                    compositingStrategy = CompositingStrategy.Offscreen
+                    renderEffect = BlurEffect(blurPx, blurPx)
+                }
+                .drawBehind {
+                    translate(left = -(origin.x - grow), top = -(origin.y - grow)) {
+                        drawLayer(pageLayer)
+                    }
+                },
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(tint),
+        )
     }
 }
 
