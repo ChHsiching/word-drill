@@ -424,7 +424,7 @@ class MeScreenTest {
         composeRule.onNodeWithText("关于", substring = false).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("关于 WordDrill").assertIsDisplayed()
-        composeRule.onNodeWithText("版本 0.3.0").assertIsDisplayed()
+        composeRule.onNodeWithText("版本 0.3.1").assertIsDisplayed()
     }
 
     @Test
