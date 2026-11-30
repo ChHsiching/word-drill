@@ -12,6 +12,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +91,7 @@ import com.github.chsiching.worddrill.update.UpdateDialogHost
 import com.github.chsiching.worddrill.update.UpdateUiState
 import com.github.chsiching.worddrill.update.UpdateViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun MeScreen(
@@ -418,7 +422,8 @@ private fun ToggleRow(label: String, on: Boolean, onToggle: (Boolean) -> Unit) {
 
 /** Value row that opens the list of its choices under itself, the way the dwell row opens its
  *  slider. The current choice carries a check mark; a pick applies at once and closes the
- *  list. Shared anatomy of the phonetic-preference, deck-ordering, and nav-style rows. */
+ *  list. On a short screen the page scrolls to keep the opened list in view. Shared anatomy
+ *  of the phonetic-preference, deck-ordering, and nav-style rows. */
 @Composable
 private fun <T> ChoiceRow(
     label: String,
@@ -433,7 +438,17 @@ private fun <T> ChoiceRow(
         animationSpec = spring(),
         label = "choiceChevronRotation",
     )
-    Column(modifier = Modifier.animateContentSize(spring())) {
+    val choicesRequester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    Column(
+        modifier = Modifier.animateContentSize(
+            animationSpec = spring(),
+            finishedListener = { _, _ ->
+                // Once the list has its full height, the page scrolls to show all of it.
+                if (expanded) scope.launch { choicesRequester.bringIntoView() }
+            },
+        ),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -463,7 +478,9 @@ private fun <T> ChoiceRow(
         }
         if (expanded) {
             Column(
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp),
+                modifier = Modifier
+                    .bringIntoViewRequester(choicesRequester)
+                    .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp),
             ) {
                 options.forEach { option ->
                     val selected = option == current

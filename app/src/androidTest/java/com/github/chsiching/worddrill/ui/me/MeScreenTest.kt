@@ -349,7 +349,7 @@ class MeScreenTest {
         assertThat(runBlocking { settings.deckOrdering.first() }).isEqualTo(DeckOrdering.ALPHABETICAL)
 
         // A pick applies at once and closes the list. The setting is global (ADR 0002).
-        composeRule.onNode(isSelectable() and hasText("随机顺序")).performClick()
+        composeRule.onNode(isSelectable() and hasText("随机顺序")).performScrollTo().performClick()
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodes(isSelectable() and hasText("随机顺序")).fetchSemanticsNodes().isEmpty()
         }
@@ -373,7 +373,7 @@ class MeScreenTest {
         composeRule.onNode(isSelectable() and hasText("美式")).assertIsSelected()
         composeRule.onNode(isSelectable() and hasText("英式")).assertIsNotSelected()
 
-        composeRule.onNode(isSelectable() and hasText("英美")).performClick()
+        composeRule.onNode(isSelectable() and hasText("英美")).performScrollTo().performClick()
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodes(isSelectable() and hasText("英美")).fetchSemanticsNodes().isEmpty()
         }
@@ -383,7 +383,7 @@ class MeScreenTest {
         composeRule.onNodeWithText("音标偏好").performClick()
         awaitChoice("英式")
         composeRule.onNode(isSelectable() and hasText("英美")).assertIsSelected()
-        composeRule.onNode(isSelectable() and hasText("英式")).performClick()
+        composeRule.onNode(isSelectable() and hasText("英式")).performScrollTo().performClick()
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodes(isSelectable() and hasText("英式")).fetchSemanticsNodes().isEmpty()
         }
