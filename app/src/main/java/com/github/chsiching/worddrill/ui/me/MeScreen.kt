@@ -58,8 +58,10 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -67,6 +69,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -118,7 +121,7 @@ fun MeScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 120.dp),
+            .padding(bottom = NavBottomReserve),
     ) {
         Row(
             modifier = Modifier
@@ -439,13 +442,24 @@ private fun <T> ChoiceRow(
         label = "choiceChevronRotation",
     )
     val choicesRequester = remember { BringIntoViewRequester() }
+    var choicesSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     Column(
         modifier = Modifier.animateContentSize(
             animationSpec = spring(),
             finishedListener = { _, _ ->
-                // Once the list has its full height, the page scrolls to show all of it.
-                if (expanded) scope.launch { choicesRequester.bringIntoView() }
+                // Once the list has its full height, the page scrolls to show all of it. The
+                // rect asked for runs on under the list by the height the floating nav keeps
+                // at the bottom, so the last choice does not stay under the nav.
+                if (expanded) {
+                    scope.launch {
+                        val reserve = with(density) { NavBottomReserve.toPx() }
+                        choicesRequester.bringIntoView(
+                            Rect(0f, 0f, choicesSize.width.toFloat(), choicesSize.height + reserve),
+                        )
+                    }
+                }
             },
         ),
     ) {
@@ -480,6 +494,7 @@ private fun <T> ChoiceRow(
             Column(
                 modifier = Modifier
                     .bringIntoViewRequester(choicesRequester)
+                    .onSizeChanged { choicesSize = it }
                     .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp),
             ) {
                 options.forEach { option ->
@@ -580,6 +595,9 @@ private fun PhoneticPreferenceRow(current: PhoneticPreference, onSelect: (Phonet
         onSelect = onSelect,
     )
 }
+
+/** Room the Me page keeps free under its last row for the floating nav. */
+private val NavBottomReserve = 120.dp
 
 /** Test tag on the dwell-interval slider so instrumented tests can locate the control. */
 internal const val DwellSliderTestTag = "dwellIntervalSlider"
