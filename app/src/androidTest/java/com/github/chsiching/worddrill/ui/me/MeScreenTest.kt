@@ -1,6 +1,13 @@
 package com.github.chsiching.worddrill.ui.me
 
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
@@ -13,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -55,6 +63,10 @@ class MeScreenTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    /** What the fake file picker hands back for an import. */
+    private val PICKED_BACKUP: Uri =
+        Uri.parse("content://com.github.chsiching.worddrill.test/worddrill-backup.json")
 
     private lateinit var db: WordDrillDatabase
     private lateinit var settings: SettingsRepository
@@ -151,17 +163,38 @@ class MeScreenTest {
         settingsViewModel: SettingsViewModel = settingsVm(),
         exportImportViewModel: ExportImportViewModel = exportImportVm(),
         updateViewModel: UpdateViewModel = updateVm(),
+        pickedImport: Uri? = null,
     ) {
         composeRule.setContent {
-            WordDrillTheme {
-                Surface {
-                    MeScreen(
-                        onNavigateToRecycleBin = {},
-                        viewModel = viewModel,
-                        settingsViewModel = settingsViewModel,
-                        exportImportViewModel = exportImportViewModel,
-                        updateViewModel = updateViewModel,
-                    )
+            // A file picker that answers with `pickedImport` as soon as it is launched, so
+            // the import flow can be driven without leaving the app for the system picker.
+            CompositionLocalProvider(
+                LocalActivityResultRegistryOwner provides object : ActivityResultRegistryOwner {
+                    override val activityResultRegistry: ActivityResultRegistry =
+                        object : ActivityResultRegistry() {
+                            override fun <I, O> onLaunch(
+                                requestCode: Int,
+                                contract: ActivityResultContract<I, O>,
+                                input: I,
+                                options: ActivityOptionsCompat?,
+                            ) {
+                                val uri = pickedImport ?: return
+                                check(contract is ActivityResultContracts.OpenDocument)
+                                dispatchResult(requestCode, uri)
+                            }
+                        }
+                },
+            ) {
+                WordDrillTheme {
+                    Surface {
+                        MeScreen(
+                            onNavigateToRecycleBin = {},
+                            viewModel = viewModel,
+                            settingsViewModel = settingsViewModel,
+                            exportImportViewModel = exportImportViewModel,
+                            updateViewModel = updateViewModel,
+                        )
+                    }
                 }
             }
         }
@@ -377,13 +410,13 @@ class MeScreenTest {
         // Three label/value fact pairs replace the old provenance paragraph.
         composeRule.onNodeWithText("词表来源", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("教育部 2016 版四六级考试大纲", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("2025 年考研英语（一）考试大纲", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("词形说明", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("同一单词的不同拼写均已收录", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("词数说明", substring = false).assertIsDisplayed()
-        // The count value is manually broken into three short lines, each its own
-        // Text node.
+        // The count value is manually broken into short lines, each its own Text node.
         composeRule.onNodeWithText("由于官方词表对拼写相同的词重复计数", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("因此词数略少于官方数字", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("因此词数和官方数字略有出入", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("但收录词汇与考试大纲完全一致", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("词表来自教育部考试中心", substring = true).assertDoesNotExist()
     }
@@ -402,17 +435,41 @@ class MeScreenTest {
     }
 
     @Test
-    fun importDialog_showsOverwriteWarning_whenImportClicked() {
+    fun importRow_opensThePickerFirst_asksNothingBeforeAFileIsChosen() {
+        // pickedImport null: the picker is left without a file.
         renderWithVm(vm())
         composeRule.onNodeWithText("导入数据").performScrollTo()
         composeRule.onNodeWithText("导入数据").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("确认导入").assertIsDisplayed()
+        composeRule.onNodeWithText("确认导入").assertDoesNotExist()
+    }
+
+    @Test
+    fun import_onceAFileIsChosen_asksForConfirmation_andCancelKeepsTheData() {
+        val exportImport = exportImportVm()
+        renderWithVm(vm(), exportImportViewModel = exportImport, pickedImport = PICKED_BACKUP)
+        composeRule.onNodeWithText("导入数据").performScrollTo()
+        composeRule.onNodeWithText("导入数据").performClick()
+        awaitShown("确认导入")
         composeRule.onNodeWithText("当前全部数据被替换为文件中的数据").assertIsDisplayed()
         composeRule.onNodeWithText("覆盖导入").assertIsDisplayed()
         composeRule.onNodeWithText("取消", substring = false).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("确认导入").assertIsNotDisplayed()
+        awaitGone("确认导入")
+        assertThat(exportImport.status.value).isEqualTo(ExportImportStatus.Idle)
+    }
+
+    @Test
+    fun import_confirmStartsTheImportOfTheChosenFile() {
+        val exportImport = exportImportVm()
+        renderWithVm(vm(), exportImportViewModel = exportImport, pickedImport = PICKED_BACKUP)
+        composeRule.onNodeWithText("导入数据").performScrollTo()
+        composeRule.onNodeWithText("导入数据").performClick()
+        awaitShown("确认导入")
+        composeRule.onNodeWithText("覆盖导入", substring = false).performClick()
+        awaitGone("确认导入")
+        // The chosen address opens no stream, so the import reports a failure instead
+        // of touching the data; what matters here is that it ran at all.
+        composeRule.waitUntil(timeoutMillis = 10_000) { exportImport.status.value is ExportImportStatus.Failed }
     }
 
     @Test

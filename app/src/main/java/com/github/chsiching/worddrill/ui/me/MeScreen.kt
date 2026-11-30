@@ -679,7 +679,9 @@ private fun DataSection(
 ) {
     var pendingNickname by remember { mutableStateOf<String?>(null) }
     var showExportDialog by remember { mutableStateOf(false) }
-    var showImportDialog by remember { mutableStateOf(false) }
+    // The file comes first and the confirmation follows: nothing is asked of the
+    // user before there is a file to confirm.
+    var pickedImport by remember { mutableStateOf<Uri?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
@@ -690,7 +692,7 @@ private fun DataSection(
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        if (uri != null) viewModel.importFrom(uri)
+        pickedImport = uri
     }
 
     DataRow(
@@ -701,7 +703,7 @@ private fun DataSection(
     InGroupSeparator()
     DataRow(
         label = stringResource(R.string.me_setting_import),
-        onClick = { showImportDialog = true },
+        onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
         enabled = status !is ExportImportStatus.Working,
     )
     if (status !is ExportImportStatus.Idle) {
@@ -756,9 +758,9 @@ private fun DataSection(
         )
     }
 
-    if (showImportDialog) {
+    pickedImport?.let { uri ->
         WordDrillDialog(
-            onDismissRequest = { showImportDialog = false },
+            onDismissRequest = { pickedImport = null },
             title = stringResource(R.string.me_import_title),
             content = {
                 DialogFacts {
@@ -775,15 +777,15 @@ private fun DataSection(
             buttons = {
                 DialogButton(
                     text = stringResource(R.string.me_cancel),
-                    onClick = { showImportDialog = false },
+                    onClick = { pickedImport = null },
                     style = DialogButtonStyle.Cancel,
                 )
                 // Overwriting every existing record is as destructive as a delete.
                 DialogButton(
                     text = stringResource(R.string.me_import_confirm),
                     onClick = {
-                        showImportDialog = false
-                        importLauncher.launch(arrayOf("application/json", "*/*"))
+                        pickedImport = null
+                        viewModel.importFrom(uri)
                     },
                     style = DialogButtonStyle.Destructive,
                 )
@@ -916,7 +918,11 @@ private fun AboutDialog(onDismiss: () -> Unit) {
             DialogFacts {
                 DialogFact(
                     label = stringResource(R.string.me_about_fact_source_label),
-                    lines = listOf(stringResource(R.string.me_about_fact_source_value)),
+                    // One line per exam: the CET books and the exam book come from two syllabi.
+                    lines = listOf(
+                        stringResource(R.string.me_about_fact_source_value_cet),
+                        stringResource(R.string.me_about_fact_source_value_kaoyan),
+                    ),
                 )
                 DialogFact(
                     label = stringResource(R.string.me_about_fact_form_label),
