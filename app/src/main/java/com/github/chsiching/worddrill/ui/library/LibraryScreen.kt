@@ -49,6 +49,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.chsiching.worddrill.R
 import com.github.chsiching.worddrill.data.local.dao.BookWithCount
+import com.github.chsiching.worddrill.data.local.dao.REVIEW_BOOK_NAME
 import com.github.chsiching.worddrill.ui.theme.DialogButton
 import com.github.chsiching.worddrill.ui.theme.DialogButtonStyle
 import com.github.chsiching.worddrill.ui.theme.DialogFact
@@ -188,7 +189,9 @@ private fun BookRow(
                     fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                // Space, not a separator character, keeps the count and the kind apart.
+                // Space, not a separator character, keeps the count and the kind apart. The
+                // review book has no kind badge: it is the live set of the skipped words,
+                // not a list that came with the app.
                 Row(
                     modifier = Modifier.padding(top = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -198,13 +201,15 @@ private fun BookRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = stringResource(
-                            if (book.isPreset) R.string.library_preset_badge else R.string.library_custom_badge,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (book.name != REVIEW_BOOK_NAME) {
+                        Text(
+                            text = stringResource(
+                                if (book.isPreset) R.string.library_preset_badge else R.string.library_custom_badge,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 if (!book.isPreset) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
