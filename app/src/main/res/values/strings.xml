@@ -122,6 +122,8 @@
     <string name="drill_lock">锁定</string>
     <string name="drill_unlock">解锁</string>
     <string name="drill_restore">恢复</string>
+    <string name="drill_notice_skipped">已移入复习</string>
+    <string name="drill_notice_restored">已回到原词书</string>
     <string name="drill_swipe_hint">← 左右滑动切换 →</string>
     <string name="drill_completion_pass_prefix">第</string>
     <string name="drill_completion_pass_suffix">遍</string>

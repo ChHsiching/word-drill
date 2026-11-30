@@ -482,6 +482,33 @@ class DrillScreenTest {
     }
 
     @Test
+    fun skip_saysInTheTopBarWhereTheWordWent_thenTheBookNameReturns() {
+        composeDrillPager(isReviewBook = false)
+
+        composeRule.onNodeWithText("跳过").performClick()
+        // The slot of the book name says what the action did, then the name comes back.
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("已移入复习").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("测试词书").assertDoesNotExist()
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithText("测试词书").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("已移入复习").assertDoesNotExist()
+    }
+
+    @Test
+    fun restore_saysInTheTopBarThatTheWordIsBack() {
+        composeDrillPager(isReviewBook = true)
+
+        composeRule.onNodeWithText("恢复").performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("已回到原词书").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("复习", substring = false).assertDoesNotExist()
+    }
+
+    @Test
     fun longBookName_doesNotPushOutRightSideButtons() {
         val longName = "我的超级长的自定义考研英语复习词书".repeat(3)
         composeRule.setContent {
