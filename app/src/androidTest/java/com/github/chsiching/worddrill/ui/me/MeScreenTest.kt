@@ -56,6 +56,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlin.math.abs
 import kotlin.math.min
 import org.junit.After
 import org.junit.Before
@@ -218,7 +219,7 @@ class MeScreenTest {
         composeRule.onNodeWithText("累计刷卡").assertIsDisplayed()
         composeRule.onNodeWithText("测试词书").assertIsDisplayed()
         // A book with no finished pass yet shows no completion line.
-        composeRule.onNodeWithText("已刷完 0 遍").assertDoesNotExist()
+        composeRule.onNodeWithText("刷过 0 遍").assertDoesNotExist()
     }
 
     @Test
@@ -289,14 +290,22 @@ class MeScreenTest {
     // --- Completion count in the stats card (#57) ---
 
     @Test
-    fun statsCard_showsCompletionCount_ofCurrentBook() = runBlocking {
+    fun statsCard_showsCompletionCount_atTheLeftUnderTheProgressBar() = runBlocking {
         repeat(2) { db.bookDao().incrementCompletionCount(bookId) }
 
         val state = stableState(vm())
         assertThat(state.completionCount).isEqualTo(2)
 
         renderWithVm(vm())
-        composeRule.onNodeWithText("已刷完 2 遍").assertIsDisplayed()
+        val count = composeRule.onNodeWithText("刷过 2 遍").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val percent = composeRule.onNodeWithText(MeStats.formatPercent(state.percent))
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val bookName = composeRule.onNodeWithText("测试词书").fetchSemanticsNode().boundsInRoot
+        // Under the bar, at the left: it starts where the book name starts, sits level with
+        // the percent, and the percent keeps the right.
+        assertThat(abs(count.left - bookName.left)).isLessThan(2f)
+        assertThat(abs(count.center.y - percent.center.y)).isLessThan(4f)
+        assertThat(count.right).isLessThan(percent.left)
         Unit
     }
 

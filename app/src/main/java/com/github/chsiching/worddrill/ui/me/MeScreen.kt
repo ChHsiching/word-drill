@@ -262,19 +262,15 @@ private fun StatsCard(state: MeStatsUiState, modifier: Modifier = Modifier) {
                 done = state.brushed,
                 total = state.total,
                 percent = state.percent,
+                // Per-book completion count (GLOSSARY.md), at the left under the bar; only a
+                // book with at least one finished pass has anything to say here.
+                note = if (state.completionCount > 0) {
+                    stringResource(R.string.me_completion_count, state.completionCount)
+                } else {
+                    null
+                },
                 modifier = Modifier.padding(top = 28.dp),
             )
-
-            // Per-book completion count (GLOSSARY.md); only a book with at least one
-            // finished pass has anything to say here.
-            if (state.completionCount > 0) {
-                Text(
-                    text = stringResource(R.string.me_completion_count, state.completionCount),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
 
             Box(
                 modifier = Modifier
@@ -317,6 +313,8 @@ private fun ProgressBar(
     total: Int,
     percent: Double,
     modifier: Modifier = Modifier,
+    /** A line at the left under the bar, level with the percent; null leaves the left empty. */
+    note: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val animatedFraction by animateFloatAsState(
@@ -358,15 +356,25 @@ private fun ProgressBar(
                     .background(colors.onSurface, RoundedCornerShape(3.dp)),
             )
         }
-        Text(
-            text = MeStats.formatPercent(percent),
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.onSurfaceVariant,
-            textAlign = TextAlign.End,
+        // Under the bar: the note at the left, the percent at the right, on one line.
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 6.dp),
-        )
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = note.orEmpty(),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
+            Text(
+                text = MeStats.formatPercent(percent),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                textAlign = TextAlign.End,
+            )
+        }
     }
 }
 

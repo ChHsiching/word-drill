@@ -74,7 +74,7 @@
     <string name="me_progress">当前词书进度</string>
     <string name="me_no_current_book">未选择词书</string>
     <string name="me_progress_line">%1$s：%2$d / %3$d（%4$d%%）</string>
-    <string name="me_completion_count">已刷完 %1$d 遍</string>
+    <string name="me_completion_count">刷过 %1$d 遍</string>
     <string name="me_settings">软件设置</string>
     <string name="me_theme">主题</string>
     <string name="me_theme_light">浅色</string>
