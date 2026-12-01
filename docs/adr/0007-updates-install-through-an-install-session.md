@@ -18,6 +18,7 @@ Android 12 added `PackageInstaller.SessionParams.setRequireUserAction(USER_ACTIO
 - The download stays with the system's DownloadManager. The app shows its progress in the update dialog until the system's page opens or the app closes.
 - The app no longer declares a file provider. The session reads the downloaded file directly.
 - The lowest supported Android version is 12 (API 31). The owner does not support older systems, and the install without a confirmation exists only from 12.
+- The build keeps the dex files compressed. From that floor the build tools store them uncompressed, and the package a user downloads doubles.
 
 ## Consequences
 
