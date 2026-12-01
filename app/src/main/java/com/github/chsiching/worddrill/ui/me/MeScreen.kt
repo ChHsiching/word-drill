@@ -3,6 +3,7 @@ package com.github.chsiching.worddrill.ui.me
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -11,6 +12,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BrightnessAuto
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,8 +58,10 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -61,6 +69,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -85,6 +94,7 @@ import com.github.chsiching.worddrill.update.UpdateDialogHost
 import com.github.chsiching.worddrill.update.UpdateUiState
 import com.github.chsiching.worddrill.update.UpdateViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun MeScreen(
@@ -111,7 +121,7 @@ fun MeScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 120.dp),
+            .padding(bottom = NavBottomReserve),
     ) {
         Row(
             modifier = Modifier
@@ -150,7 +160,7 @@ fun MeScreen(
             InGroupSeparator()
             PhoneticPreferenceRow(
                 current = phoneticPreference,
-                onClick = settingsViewModel::cyclePhoneticPreference,
+                onSelect = settingsViewModel::setPhoneticPreference,
             )
             InGroupSeparator()
             DwellIntervalRow(
@@ -160,7 +170,7 @@ fun MeScreen(
             InGroupSeparator()
             DeckOrderingRow(
                 current = deckOrdering,
-                onClick = settingsViewModel::cycleDeckOrdering,
+                onSelect = settingsViewModel::setDeckOrdering,
             )
         }
 
@@ -169,7 +179,7 @@ fun MeScreen(
         SettingsGroup(label = stringResource(R.string.me_group_navigation)) {
             NavStyleRow(
                 current = navStyle,
-                onClick = settingsViewModel::cycleNavStyle,
+                onSelect = settingsViewModel::setNavStyle,
             )
             InGroupSeparator()
             ToggleRow(
@@ -252,19 +262,15 @@ private fun StatsCard(state: MeStatsUiState, modifier: Modifier = Modifier) {
                 done = state.brushed,
                 total = state.total,
                 percent = state.percent,
+                // Per-book completion count (GLOSSARY.md), at the left under the bar; only a
+                // book with at least one finished pass has anything to say here.
+                note = if (state.completionCount > 0) {
+                    stringResource(R.string.me_completion_count, state.completionCount)
+                } else {
+                    null
+                },
                 modifier = Modifier.padding(top = 28.dp),
             )
-
-            // Per-book completion count (GLOSSARY.md); only a book with at least one
-            // finished pass has anything to say here.
-            if (state.completionCount > 0) {
-                Text(
-                    text = stringResource(R.string.me_completion_count, state.completionCount),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
 
             Box(
                 modifier = Modifier
@@ -307,6 +313,8 @@ private fun ProgressBar(
     total: Int,
     percent: Double,
     modifier: Modifier = Modifier,
+    /** A line at the left under the bar, level with the percent; null leaves the left empty. */
+    note: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val animatedFraction by animateFloatAsState(
@@ -348,15 +356,25 @@ private fun ProgressBar(
                     .background(colors.onSurface, RoundedCornerShape(3.dp)),
             )
         }
-        Text(
-            text = MeStats.formatPercent(percent),
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.onSurfaceVariant,
-            textAlign = TextAlign.End,
+        // Under the bar: the note at the left, the percent at the right, on one line.
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 6.dp),
-        )
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = note.orEmpty(),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
+            Text(
+                text = MeStats.formatPercent(percent),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                textAlign = TextAlign.End,
+            )
+        }
     }
 }
 
@@ -413,85 +431,181 @@ private fun ToggleRow(label: String, on: Boolean, onToggle: (Boolean) -> Unit) {
     }
 }
 
-/** Settings row with a label, the current value, and a chevron; tapping cycles the
- *  setting. Shared anatomy of the nav-style, deck-ordering, and phonetic-preference
- *  rows. */
+/** Value row that opens the list of its choices under itself, the way the dwell row opens its
+ *  slider. The current choice carries a check mark; a pick applies at once and closes the
+ *  list. On a short screen the page scrolls to keep the opened list in view. Shared anatomy
+ *  of the phonetic-preference, deck-ordering, and nav-style rows. */
 @Composable
-private fun SettingValueRow(label: String, value: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun <T> ChoiceRow(
+    label: String,
+    current: T,
+    options: List<T>,
+    labelFor: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = spring(),
+        label = "choiceChevronRotation",
+    )
+    val choicesRequester = remember { BringIntoViewRequester() }
+    var choicesSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    Column(
+        modifier = Modifier.animateContentSize(
+            animationSpec = spring(),
+            finishedListener = { _, _ ->
+                // Once the list has its full height, the page scrolls to show all of it. The
+                // rect asked for runs on under the list by the height the floating nav keeps
+                // at the bottom, so the last choice does not stay under the nav.
+                if (expanded) {
+                    scope.launch {
+                        val reserve = with(density) { NavBottomReserve.toPx() }
+                        choicesRequester.bringIntoView(
+                            Rect(0f, 0f, choicesSize.width.toFloat(), choicesSize.height + reserve),
+                        )
+                    }
+                }
+            },
+        ),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Icon(
-            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = labelFor(current),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(18.dp)
+                    .rotate(chevronRotation),
+            )
+        }
+        if (expanded) {
+            Column(
+                modifier = Modifier
+                    .bringIntoViewRequester(choicesRequester)
+                    .onSizeChanged { choicesSize = it }
+                    .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp),
+            ) {
+                options.forEach { option ->
+                    val selected = option == current
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(
+                                selected = selected,
+                                role = Role.RadioButton,
+                                onClick = {
+                                    onSelect(option)
+                                    expanded = false
+                                },
+                            )
+                            .height(44.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = labelFor(option),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun NavStyleRow(current: NavStyle, onClick: () -> Unit) {
-    SettingValueRow(
+private fun NavStyleRow(current: NavStyle, onSelect: (NavStyle) -> Unit) {
+    ChoiceRow(
         label = stringResource(R.string.me_setting_nav_style),
-        value = stringResource(
-            if (current == NavStyle.PILL) R.string.me_setting_nav_style_pill else R.string.me_setting_nav_style_bar
-        ),
-        onClick = onClick,
+        current = current,
+        options = NavStyle.entries,
+        labelFor = {
+            stringResource(
+                if (it == NavStyle.PILL) R.string.me_setting_nav_style_pill else R.string.me_setting_nav_style_bar
+            )
+        },
+        onSelect = onSelect,
     )
 }
 
-/** Deck ordering (GLOSSARY.md, ADR 0002): global alphabetical / shuffled two-state
- *  row in the display group. Tapping cycles; the change takes effect on the next
- *  book open. */
+/** Deck ordering (GLOSSARY.md, ADR 0002): global alphabetical / shuffled row in the display
+ *  group. The change takes effect on the next book open. */
 @Composable
-private fun DeckOrderingRow(current: DeckOrdering, onClick: () -> Unit) {
-    SettingValueRow(
+private fun DeckOrderingRow(current: DeckOrdering, onSelect: (DeckOrdering) -> Unit) {
+    ChoiceRow(
         label = stringResource(R.string.me_setting_deck_ordering),
-        value = stringResource(
-            if (current == DeckOrdering.ALPHABETICAL) {
-                R.string.me_setting_deck_ordering_alphabetical
-            } else {
-                R.string.me_setting_deck_ordering_shuffled
-            }
-        ),
-        onClick = onClick,
+        current = current,
+        options = DeckOrdering.entries,
+        labelFor = {
+            stringResource(
+                if (it == DeckOrdering.ALPHABETICAL) {
+                    R.string.me_setting_deck_ordering_alphabetical
+                } else {
+                    R.string.me_setting_deck_ordering_shuffled
+                }
+            )
+        },
+        onSelect = onSelect,
     )
 }
 
-/** Phonetic preference (GLOSSARY.md, issue #58): global UK / US / both row in the
- *  display group, next to the hide-phonetic toggle. Tapping cycles; the card
- *  resolves variants per word at render time, falling back to the available
- *  variant (ADR 0003). */
+/** Phonetic preference (GLOSSARY.md, issue #58): global UK / US / both row in the display
+ *  group, next to the hide-phonetic toggle. The card resolves variants per word at render
+ *  time, falling back to the available variant (ADR 0003). */
 @Composable
-private fun PhoneticPreferenceRow(current: PhoneticPreference, onClick: () -> Unit) {
-    SettingValueRow(
+private fun PhoneticPreferenceRow(current: PhoneticPreference, onSelect: (PhoneticPreference) -> Unit) {
+    ChoiceRow(
         label = stringResource(R.string.me_setting_phonetic_preference),
-        value = stringResource(
-            when (current) {
-                PhoneticPreference.UK -> R.string.me_setting_phonetic_preference_uk
-                PhoneticPreference.US -> R.string.me_setting_phonetic_preference_us
-                PhoneticPreference.BOTH -> R.string.me_setting_phonetic_preference_both
-            }
-        ),
-        onClick = onClick,
+        current = current,
+        options = PhoneticPreference.entries,
+        labelFor = {
+            stringResource(
+                when (it) {
+                    PhoneticPreference.UK -> R.string.me_setting_phonetic_preference_uk
+                    PhoneticPreference.US -> R.string.me_setting_phonetic_preference_us
+                    PhoneticPreference.BOTH -> R.string.me_setting_phonetic_preference_both
+                }
+            )
+        },
+        onSelect = onSelect,
     )
 }
+
+/** Room the Me page keeps free under its last row for the floating nav. */
+private val NavBottomReserve = 120.dp
 
 /** Test tag on the dwell-interval slider so instrumented tests can locate the control. */
 internal const val DwellSliderTestTag = "dwellIntervalSlider"
@@ -679,7 +793,9 @@ private fun DataSection(
 ) {
     var pendingNickname by remember { mutableStateOf<String?>(null) }
     var showExportDialog by remember { mutableStateOf(false) }
-    var showImportDialog by remember { mutableStateOf(false) }
+    // The file comes first and the confirmation follows: nothing is asked of the
+    // user before there is a file to confirm.
+    var pickedImport by remember { mutableStateOf<Uri?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
@@ -690,7 +806,7 @@ private fun DataSection(
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        if (uri != null) viewModel.importFrom(uri)
+        pickedImport = uri
     }
 
     DataRow(
@@ -701,7 +817,7 @@ private fun DataSection(
     InGroupSeparator()
     DataRow(
         label = stringResource(R.string.me_setting_import),
-        onClick = { showImportDialog = true },
+        onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
         enabled = status !is ExportImportStatus.Working,
     )
     if (status !is ExportImportStatus.Idle) {
@@ -756,9 +872,9 @@ private fun DataSection(
         )
     }
 
-    if (showImportDialog) {
+    pickedImport?.let { uri ->
         WordDrillDialog(
-            onDismissRequest = { showImportDialog = false },
+            onDismissRequest = { pickedImport = null },
             title = stringResource(R.string.me_import_title),
             content = {
                 DialogFacts {
@@ -775,15 +891,15 @@ private fun DataSection(
             buttons = {
                 DialogButton(
                     text = stringResource(R.string.me_cancel),
-                    onClick = { showImportDialog = false },
+                    onClick = { pickedImport = null },
                     style = DialogButtonStyle.Cancel,
                 )
                 // Overwriting every existing record is as destructive as a delete.
                 DialogButton(
                     text = stringResource(R.string.me_import_confirm),
                     onClick = {
-                        showImportDialog = false
-                        importLauncher.launch(arrayOf("application/json", "*/*"))
+                        pickedImport = null
+                        viewModel.importFrom(uri)
                     },
                     style = DialogButtonStyle.Destructive,
                 )
@@ -916,7 +1032,11 @@ private fun AboutDialog(onDismiss: () -> Unit) {
             DialogFacts {
                 DialogFact(
                     label = stringResource(R.string.me_about_fact_source_label),
-                    lines = listOf(stringResource(R.string.me_about_fact_source_value)),
+                    // One line per exam: the CET books and the exam book come from two syllabi.
+                    lines = listOf(
+                        stringResource(R.string.me_about_fact_source_value_cet),
+                        stringResource(R.string.me_about_fact_source_value_kaoyan),
+                    ),
                 )
                 DialogFact(
                     label = stringResource(R.string.me_about_fact_form_label),

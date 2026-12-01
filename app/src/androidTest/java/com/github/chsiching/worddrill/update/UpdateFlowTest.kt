@@ -101,6 +101,21 @@ class UpdateFlowTest {
     }
 
     @Test
+    fun newerReleaseWithoutNotes_showsDialogWithVersionAndButtonsOnly() {
+        // The checker's releases-page fallback carries no release notes.
+        setContentWith(
+            UpdateCheckResult.UpdateAvailable(release.copy(notes = "")),
+            FakeInstaller(),
+        )
+
+        awaitShown("发现新版本", substring = false)
+        awaitShown("版本 0.3.0", substring = false)
+        awaitShown("立即更新", substring = false)
+        awaitShown("暂不更新", substring = false)
+        composeRule.onNodeWithText("修复与改进").assertDoesNotExist()
+    }
+
+    @Test
     fun updateNow_withInstallPermission_closesDialogAndStartsDownload() {
         val installer = FakeInstaller(canInstall = true)
         setContentWith(UpdateCheckResult.UpdateAvailable(release), installer)

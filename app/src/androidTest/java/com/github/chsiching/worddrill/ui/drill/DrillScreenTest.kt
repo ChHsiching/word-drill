@@ -482,6 +482,67 @@ class DrillScreenTest {
     }
 
     @Test
+    fun skip_saysInTheTopBarWhereTheWordWent_thenTheBookNameReturns() {
+        val vm = runBlocking { seedResumedBookAndCreateViewModel() }
+        try {
+            composeRule.setContent {
+                WordDrillTheme {
+                    Surface {
+                        DrillScreen(onSwitchBook = {}, viewModel = vm)
+                    }
+                }
+            }
+            composeRule.waitUntil(10_000L) {
+                composeRule.onAllNodesWithText("恢复词书").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            composeRule.onNodeWithText("跳过").performClick()
+            // The slot of the book name says what the action did, then the name comes back.
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText("已移入复习").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("恢复词书").assertDoesNotExist()
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodesWithText("恢复词书").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("已移入复习").assertDoesNotExist()
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun restore_ofTheLastReviewWord_stillSaysThatTheWordIsBack() {
+        // Restoring the only word of the review book empties it, which rebuilds the
+        // screen under the pager. The word about the action outlives that.
+        val vm = runBlocking { seedReviewBookWithOneWordAndCreateViewModel() }
+        try {
+            composeRule.setContent {
+                WordDrillTheme {
+                    Surface {
+                        DrillScreen(onSwitchBook = {}, viewModel = vm)
+                    }
+                }
+            }
+            composeRule.waitUntil(10_000L) {
+                composeRule.onAllNodesWithText("恢复").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            composeRule.onNodeWithText("恢复").performClick()
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText("已回到原词书").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("这个词书是空的").assertIsDisplayed()
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodesWithText("复习", substring = false).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("已回到原词书").assertDoesNotExist()
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
     fun longBookName_doesNotPushOutRightSideButtons() {
         val longName = "我的超级长的自定义考研英语复习词书".repeat(3)
         composeRule.setContent {
@@ -601,6 +662,29 @@ class DrillScreenTest {
     /** The selected book with no words, so the drill lands on the Empty state. The
      *  book id is explicit and in this test's own range: the current-book key lives in
      *  the process-wide DataStore while the in-memory database resets per test. */
+    /** The review book as the current book, holding one word that "原词书" skipped. */
+    private suspend fun seedReviewBookWithOneWordAndCreateViewModel(): DrillViewModel {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsRepository(context)
+        val originId = 934_503L
+        db.bookDao().insert(Book(bookId = originId, name = "原词书", isPreset = false))
+        val reviewId = db.bookDao().insert(Book(name = REVIEW_BOOK_NAME, isPreset = true))
+        val wordId = db.wordDao().findOrInsertWord("apple", null)
+        db.bookDao().linkBookWord(BookWord(bookId = originId, wordId = wordId, skipped = true))
+        db.bookDao().linkBookWord(BookWord(bookId = reviewId, wordId = wordId))
+        settings.setCurrentBookId(reviewId)
+        return DrillViewModel(
+            db = db,
+            bookDao = db.bookDao(),
+            wordDao = db.wordDao(),
+            swipeLogDao = db.swipeLogDao(),
+            settings = settings,
+            overlayState = AutoAdvanceOverlayState(),
+            progressResetter = ProgressResetter(db, db.bookDao(), settings),
+            deckSequence = DeckSequenceState(),
+        )
+    }
+
     private suspend fun seedEmptyBookAndCreateViewModel(): DrillViewModel {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val settings = SettingsRepository(context)

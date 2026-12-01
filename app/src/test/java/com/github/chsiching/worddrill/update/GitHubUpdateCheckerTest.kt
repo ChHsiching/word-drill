@@ -92,6 +92,52 @@ class GitHubUpdateCheckerTest {
             .isEqualTo(UpdateCheckResult.CheckFailed(R.string.update_error_generic))
     }
 
+    @Test
+    fun apiRefused_readsTheTagFromTheReleasesPage() = runTest {
+        // 403 once the anonymous quota of the address is used up; the releases page
+        // redirects to the newest tag and carries no quota.
+        val result = refusedChecker { "$RELEASES/tag/v0.3.1" }.checkForUpdate()
+
+        val available = result as UpdateCheckResult.UpdateAvailable
+        assertThat(available.release.version).isEqualTo("0.3.1")
+        assertThat(available.release.notes).isEmpty()
+        assertThat(available.release.apkUrl)
+            .isEqualTo("$RELEASES/download/v0.3.1/worddrill-v0.3.1.apk")
+    }
+
+    @Test
+    fun apiRefused_pageNamesTheRunningVersion_returnsUpToDate() = runTest {
+        val result = refusedChecker { "$RELEASES/tag/v0.2.1/" }.checkForUpdate()
+
+        assertThat(result).isEqualTo(UpdateCheckResult.UpToDate)
+    }
+
+    @Test
+    fun apiRefused_pageDoesNotRedirect_returnsUpToDate() = runTest {
+        val result = refusedChecker { null }.checkForUpdate()
+
+        assertThat(result).isEqualTo(UpdateCheckResult.UpToDate)
+    }
+
+    @Test
+    fun apiRefused_pageFailsToo_mapsGenericMessage() = runTest {
+        val result = refusedChecker { throw java.io.IOException("connection reset") }.checkForUpdate()
+
+        assertThat(result)
+            .isEqualTo(UpdateCheckResult.CheckFailed(R.string.update_error_generic))
+    }
+
     private fun failingChecker(error: Exception): UpdateChecker =
         GitHubUpdateChecker(currentVersion = currentVersion, fetchBody = { throw error })
+
+    private fun refusedChecker(location: suspend () -> String?): UpdateChecker =
+        GitHubUpdateChecker(
+            currentVersion = currentVersion,
+            fetchBody = { throw HttpStatusException(403) },
+            fetchLatestReleaseLocation = location,
+        )
+
+    private companion object {
+        const val RELEASES = "https://github.com/ChHsiching/word-drill/releases"
+    }
 }

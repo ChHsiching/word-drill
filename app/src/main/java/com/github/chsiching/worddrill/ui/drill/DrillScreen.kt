@@ -5,8 +5,14 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.view.Window
 import android.view.WindowManager
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -49,20 +55,30 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -76,8 +92,10 @@ import com.github.chsiching.worddrill.data.local.WordWithSenses
 import com.github.chsiching.worddrill.data.settings.PhoneticPreference
 import com.github.chsiching.worddrill.ui.theme.DialogButton
 import com.github.chsiching.worddrill.ui.theme.DialogButtonStyle
+import com.github.chsiching.worddrill.ui.theme.rememberReducedMotion
 import com.github.chsiching.worddrill.ui.theme.wordDrillColors
 import com.github.chsiching.worddrill.ui.theme.wordDrillTypography
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -170,14 +188,29 @@ fun DrillScreen(
         onStopPlayback = viewModel::stopAutoAdvance,
     )
 
+    // What the top-bar action did, said once in the slot of the book name: a skip moves the
+    // word to the review book and a restore returns it, and the card alone shows neither.
+    // It lives here, above the pager, so it survives the deck changing under the pager,
+    // including the last word of the review book leaving it empty.
+    var notice by remember { mutableStateOf<String?>(null) }
+    var noticeTick by remember { mutableIntStateOf(0) }
+    val skippedNotice = stringResource(R.string.drill_notice_skipped)
+    val restoredNotice = stringResource(R.string.drill_notice_restored)
+    LaunchedEffect(noticeTick) {
+        if (noticeTick > 0) {
+            delay(TOP_BAR_NOTICE_MS)
+            notice = null
+        }
+    }
+
     when (val state = uiState) {
-        DrillUiState.Loading -> CenterText(stringResource(R.string.drill_loading), modifier)
+        DrillUiState.Loading -> LoadingCard(modifier)
         // The empty deck keeps the header (book name, 0 / 0, action label, lock) with
         // the centered message below it; skip/restore stay inert because the
         // ViewModel guards them on the Ready state.
         is DrillUiState.Empty -> Column(modifier = modifier.fillMaxSize()) {
             DrillTopBar(
-                bookName = state.bookName,
+                bookName = notice ?: state.bookName,
                 counter = "0 / 0",
                 locked = locked,
                 onToggleLock = onToggleLock,
@@ -205,13 +238,22 @@ fun DrillScreen(
         is DrillUiState.Ready -> key(state.bookId, state.deckGeneration) {
             DrillPager(
                 bookName = state.bookName,
+                topBarStatus = notice,
                 cards = state.cards,
                 initialPage = state.initialPageIndex,
                 completionCount = state.completionCount,
                 onPageSettled = viewModel::onPageSettled,
-                onSkip = { page -> viewModel.skipCurrentWord(page) },
+                onSkip = { page ->
+                    viewModel.skipCurrentWord(page)
+                    notice = skippedNotice
+                    noticeTick++
+                },
                 isReviewBook = state.isReviewBook,
-                onRestore = { page -> viewModel.restoreCurrentWord(page) },
+                onRestore = { page ->
+                    viewModel.restoreCurrentWord(page)
+                    notice = restoredNotice
+                    noticeTick++
+                },
                 onRestartBook = viewModel::restartBook,
                 onSwitchBook = onSwitchBook,
                 locked = locked,
@@ -237,6 +279,8 @@ internal fun DrillPager(
     /** Completed passes before the one the completion card is showing (the settle
      *  handler bumps it once the card is reached). */
     completionCount: Int,
+    /** Shown in the slot of the book name while it is set, else the book name. */
+    topBarStatus: String? = null,
     onPageSettled: (previousPage: Int, currentPage: Int) -> Unit,
     onSkip: (currentPage: Int) -> Unit,
     isReviewBook: Boolean,
@@ -274,7 +318,7 @@ internal fun DrillPager(
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             DrillTopBar(
-                bookName = bookName,
+                bookName = topBarStatus ?: bookName,
                 // The completion page keeps the last card's counter (N / N): it is not
                 // a card position.
                 counter = "${(pagerState.currentPage + 1).coerceAtMost(cards.size)} / ${cards.size}",
@@ -359,13 +403,21 @@ private fun DrillTopBar(
             horizontalArrangement = Arrangement.Start,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = bookName,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelLarge,
-                letterSpacing = 1.sp,
+            // The slot cross-fades between the book name and the word about the last action.
+            Crossfade(
+                targetState = bookName,
+                animationSpec = tween(TOP_BAR_FADE_MS),
+                label = "topBarStatus",
                 modifier = Modifier.weight(1f),
-            )
+            ) { text ->
+                Text(
+                    text = text,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge,
+                    letterSpacing = 1.sp,
+                    maxLines = 1,
+                )
+            }
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val actionInteraction = remember { MutableInteractionSource() }
@@ -595,11 +647,109 @@ private fun WordCard(
     }
 }
 
+/** A load may take this long before the placeholder card shows, so a quick load has no flash. */
+private const val LOADING_PLACEHOLDER_DELAY_MS = 200L
+
+/** How long the top bar keeps the word about the last skip or restore. */
+private const val TOP_BAR_NOTICE_MS = 1_800L
+private const val TOP_BAR_FADE_MS = 180
+
+/** The card's own shape while the deck loads: plain bars where the word, its phonetics and
+ *  the senses will be, with a soft light passing over them. A spinner would be a stranger
+ *  on this page; this reads as the card about to fill in. Screen readers still get 加载中. */
 @Composable
-private fun CenterText(text: String, modifier: Modifier) {
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun LoadingCard(modifier: Modifier = Modifier) {
+    val reduced = rememberReducedMotion()
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(LOADING_PLACEHOLDER_DELAY_MS)
+        shown = true
     }
+    if (!shown) {
+        Box(modifier.fillMaxSize())
+        return
+    }
+    val track = MaterialTheme.wordDrillColors.progressTrack
+    // Over the light track the light is near white; over the dark one a faint one.
+    val sheen = if (MaterialTheme.colorScheme.background.luminance() > 0.5f) {
+        Color.White.copy(alpha = 0.9f)
+    } else {
+        Color.White.copy(alpha = 0.10f)
+    }
+    val phase = if (reduced) {
+        null
+    } else {
+        val sweep = rememberInfiniteTransition(label = "cardSweep")
+        val animated by sweep.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1_600, delayMillis = 400, easing = LinearEasing)),
+            label = "cardSweepPhase",
+        )
+        animated
+    }
+    val loading = stringResource(R.string.drill_loading)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 28.dp)
+            .semantics {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = loading
+            },
+    ) {
+        Spacer(Modifier.height(HeadTopInset))
+        SkeletonBar(width = 0.42f, height = 36.dp, track = track, sheen = sheen, phase = phase)
+        Spacer(Modifier.height(14.dp))
+        SkeletonBar(width = 0.24f, height = 14.dp, track = track, sheen = sheen, phase = phase)
+        // The rule above the senses is real, so the shape is already the card's.
+        Spacer(Modifier.height(21.dp))
+        Box(
+            modifier = Modifier
+                .width(32.dp)
+                .height(1.dp)
+                .background(MaterialTheme.wordDrillColors.separatorStrong),
+        )
+        Spacer(Modifier.height(21.dp))
+        SkeletonBar(width = 0.86f, height = 14.dp, track = track, sheen = sheen, phase = phase)
+        Spacer(Modifier.height(14.dp))
+        SkeletonBar(width = 0.78f, height = 14.dp, track = track, sheen = sheen, phase = phase)
+        Spacer(Modifier.height(14.dp))
+        SkeletonBar(width = 0.60f, height = 14.dp, track = track, sheen = sheen, phase = phase)
+    }
+}
+
+/** One line of the placeholder card: a pill of the track color, with the light passing
+ *  across it for the current [phase] of the sweep, 0 to 1. */
+@Composable
+private fun SkeletonBar(
+    width: Float,
+    height: Dp,
+    track: Color,
+    sheen: Color,
+    phase: Float?,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth(width)
+            .height(height)
+            .clip(CircleShape)
+            .drawWithContent {
+                drawRect(track)
+                if (phase != null) {
+                    val w = size.width
+                    val left = -w + phase * 2f * w
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(Color.Transparent, sheen, Color.Transparent),
+                            start = Offset(left, 0f),
+                            end = Offset(left + w, 0f),
+                        ),
+                    )
+                }
+            },
+    )
 }
 
 /** The virtual card after the deck's last one (GLOSSARY.md, completion card). Pure

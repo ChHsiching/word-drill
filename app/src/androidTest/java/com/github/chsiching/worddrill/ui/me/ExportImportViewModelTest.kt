@@ -7,6 +7,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.chsiching.worddrill.R
+import com.github.chsiching.worddrill.data.CustomWordDictionaryRefresh
 import com.github.chsiching.worddrill.data.PresetImportOrchestrator
 import com.github.chsiching.worddrill.data.PresetImporter
 import com.github.chsiching.worddrill.data.PresetWordsParser
@@ -17,6 +18,7 @@ import com.github.chsiching.worddrill.data.local.WordDrillDatabase
 import com.github.chsiching.worddrill.data.local.dao.REVIEW_BOOK_NAME
 import com.github.chsiching.worddrill.data.local.entity.Book
 import com.github.chsiching.worddrill.data.local.entity.BookWord
+import com.github.chsiching.worddrill.data.local.entity.DictionaryEntry
 import com.github.chsiching.worddrill.data.local.entity.Sense
 import com.github.chsiching.worddrill.data.local.entity.SwipeLog
 import com.github.chsiching.worddrill.data.local.entity.Word
@@ -121,6 +123,42 @@ class ExportImportViewModelTest {
     }
 
     @Test
+    fun import_backupFromAnOldVersion_customWordTheDictionaryKnows_takesTheDictionaryEntries() = runBlocking {
+        // The user's book holds "building" as 0.2.1 filled it from the old dictionary, and
+        // a word of their own that no dictionary has.
+        db.dictionaryDao().insertAll(listOf(
+            DictionaryEntry(word = "building", pos = "n.", meaning = "建筑物；房子"),
+            DictionaryEntry(word = "building", pos = "v.", meaning = "build的现在分词"),
+        ))
+        val snapshot = DatabaseSnapshot(
+            nickname = null,
+            books = listOf(
+                Book(bookId = 1, name = REVIEW_BOOK_NAME, isPreset = true),
+                Book(bookId = 5, name = "我的生词本", isPreset = false),
+            ),
+            words = listOf(
+                Word(wordId = 3, text = "building"),
+                Word(wordId = 4, text = "foobar"),
+            ),
+            senses = listOf(
+                Sense(senseId = 3, wordId = 3, pos = "n.", meaning = "建筑物, 建筑"),
+                Sense(senseId = 4, wordId = 4, pos = "n.", meaning = "我自己的释义"),
+            ),
+            bookWords = listOf(BookWord(bookId = 5, wordId = 3), BookWord(bookId = 5, wordId = 4)),
+        )
+        val viewModel = newViewModel()
+        viewModel.importFrom(writeBackup(snapshot))
+
+        assertThat(viewModel.status.first { it is ExportImportStatus.Done || it is ExportImportStatus.Failed })
+            .isEqualTo(ExportImportStatus.Done(R.string.me_import_done))
+        assertThat(db.wordDao().getSensesForWord(3).map { it.pos to it.meaning })
+            .containsExactly("n." to "建筑物；房子", "v." to "build的现在分词")
+        assertThat(db.wordDao().getSensesForWord(4).map { it.meaning }).containsExactly("我自己的释义")
+        assertThat(db.bookDao().getWordIdsInBook(5L)).containsExactly(3L, 4L)
+        Unit
+    }
+
+    @Test
     fun import_ownBackup_restoresEverythingUnchanged() = runBlocking {
         // A fresh install's exam books and review book, plus the user's own data.
         orchestrator.refreshPresets()
@@ -150,6 +188,7 @@ class ExportImportViewModelTest {
         val app = context.applicationContext as Application
         val viewModel = ExportImportViewModel(
             app, BackupService(db, db.bookDao(), db.wordDao(), db.swipeLogDao()), orchestrator,
+            CustomWordDictionaryRefresh(db, db.wordDao(), db.dictionaryDao()),
         )
         store.put("exportImport", viewModel)
         return viewModel

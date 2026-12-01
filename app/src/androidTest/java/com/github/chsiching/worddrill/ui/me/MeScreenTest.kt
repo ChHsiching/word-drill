@@ -1,10 +1,21 @@
 package com.github.chsiching.worddrill.ui.me
 
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -13,12 +24,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.chsiching.worddrill.R
+import com.github.chsiching.worddrill.data.CustomWordDictionaryRefresh
 import com.github.chsiching.worddrill.data.PresetImportOrchestrator
 import com.github.chsiching.worddrill.data.PresetImporter
 import com.github.chsiching.worddrill.data.backup.BackupService
@@ -43,6 +56,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlin.math.abs
 import kotlin.math.min
 import org.junit.After
 import org.junit.Before
@@ -55,6 +69,10 @@ class MeScreenTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    /** What the fake file picker hands back for an import. */
+    private val PICKED_BACKUP: Uri =
+        Uri.parse("content://com.github.chsiching.worddrill.test/worddrill-backup.json")
 
     private lateinit var db: WordDrillDatabase
     private lateinit var settings: SettingsRepository
@@ -119,8 +137,13 @@ class MeScreenTest {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val app = ctx.applicationContext as android.app.Application
         val orchestrator = PresetImportOrchestrator(ctx, settings, PresetImporter(db, db.wordDao(), db.bookDao()))
-        return ExportImportViewModel(app, BackupService(db, db.bookDao(), db.wordDao(), db.swipeLogDao()), orchestrator)
-            .also { viewModels.add(it) }
+        val customWordRefresh = CustomWordDictionaryRefresh(db, db.wordDao(), db.dictionaryDao())
+        return ExportImportViewModel(
+            app,
+            BackupService(db, db.bookDao(), db.wordDao(), db.swipeLogDao()),
+            orchestrator,
+            customWordRefresh,
+        ).also { viewModels.add(it) }
     }
 
     /** Update-flow fakes mirror UpdateFlowTest: no network, no DownloadManager. */
@@ -151,17 +174,38 @@ class MeScreenTest {
         settingsViewModel: SettingsViewModel = settingsVm(),
         exportImportViewModel: ExportImportViewModel = exportImportVm(),
         updateViewModel: UpdateViewModel = updateVm(),
+        pickedImport: Uri? = null,
     ) {
         composeRule.setContent {
-            WordDrillTheme {
-                Surface {
-                    MeScreen(
-                        onNavigateToRecycleBin = {},
-                        viewModel = viewModel,
-                        settingsViewModel = settingsViewModel,
-                        exportImportViewModel = exportImportViewModel,
-                        updateViewModel = updateViewModel,
-                    )
+            // A file picker that answers with `pickedImport` as soon as it is launched, so
+            // the import flow can be driven without leaving the app for the system picker.
+            CompositionLocalProvider(
+                LocalActivityResultRegistryOwner provides object : ActivityResultRegistryOwner {
+                    override val activityResultRegistry: ActivityResultRegistry =
+                        object : ActivityResultRegistry() {
+                            override fun <I, O> onLaunch(
+                                requestCode: Int,
+                                contract: ActivityResultContract<I, O>,
+                                input: I,
+                                options: ActivityOptionsCompat?,
+                            ) {
+                                val uri = pickedImport ?: return
+                                check(contract is ActivityResultContracts.OpenDocument)
+                                dispatchResult(requestCode, uri)
+                            }
+                        }
+                },
+            ) {
+                WordDrillTheme {
+                    Surface {
+                        MeScreen(
+                            onNavigateToRecycleBin = {},
+                            viewModel = viewModel,
+                            settingsViewModel = settingsViewModel,
+                            exportImportViewModel = exportImportViewModel,
+                            updateViewModel = updateViewModel,
+                        )
+                    }
                 }
             }
         }
@@ -175,7 +219,7 @@ class MeScreenTest {
         composeRule.onNodeWithText("累计刷卡").assertIsDisplayed()
         composeRule.onNodeWithText("测试词书").assertIsDisplayed()
         // A book with no finished pass yet shows no completion line.
-        composeRule.onNodeWithText("已刷完 0 遍").assertDoesNotExist()
+        composeRule.onNodeWithText("刷过 0 遍").assertDoesNotExist()
     }
 
     @Test
@@ -246,14 +290,22 @@ class MeScreenTest {
     // --- Completion count in the stats card (#57) ---
 
     @Test
-    fun statsCard_showsCompletionCount_ofCurrentBook() = runBlocking {
+    fun statsCard_showsCompletionCount_atTheLeftUnderTheProgressBar() = runBlocking {
         repeat(2) { db.bookDao().incrementCompletionCount(bookId) }
 
         val state = stableState(vm())
         assertThat(state.completionCount).isEqualTo(2)
 
         renderWithVm(vm())
-        composeRule.onNodeWithText("已刷完 2 遍").assertIsDisplayed()
+        val count = composeRule.onNodeWithText("刷过 2 遍").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val percent = composeRule.onNodeWithText(MeStats.formatPercent(state.percent))
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val bookName = composeRule.onNodeWithText("测试词书").fetchSemanticsNode().boundsInRoot
+        // Under the bar, at the left: it starts where the book name starts, sits level with
+        // the percent, and the percent keeps the right.
+        assertThat(abs(count.left - bookName.left)).isLessThan(2f)
+        assertThat(abs(count.center.y - percent.center.y)).isLessThan(4f)
+        assertThat(count.right).isLessThan(percent.left)
         Unit
     }
 
@@ -289,7 +341,7 @@ class MeScreenTest {
     }
 
     @Test
-    fun deckOrderingRow_inDisplayGroup_defaultsToAlphabetical_thenCyclesToShuffled() = runBlocking {
+    fun deckOrderingRow_opensItsChoices_aPickAppliesAtOnceAndPersists() = runBlocking {
         settings.setDeckOrdering(DeckOrdering.ALPHABETICAL)
         renderWithVm(vm())
         composeRule.onNodeWithText("单词顺序").performScrollTo().assertIsDisplayed()
@@ -297,17 +349,25 @@ class MeScreenTest {
             composeRule.onAllNodesWithText("字母顺序", substring = false).fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Tapping cycles to shuffled and persists the global setting (ADR 0002).
+        // Both choices open under the row, the current one marked. Nothing has changed yet.
         composeRule.onNodeWithText("单词顺序").performClick()
+        awaitChoice("字母顺序")
+        awaitChoice("随机顺序")
+        composeRule.onNode(isSelectable() and hasText("字母顺序")).assertIsSelected()
+        composeRule.onNode(isSelectable() and hasText("随机顺序")).assertIsNotSelected()
+        assertThat(runBlocking { settings.deckOrdering.first() }).isEqualTo(DeckOrdering.ALPHABETICAL)
+
+        // A pick applies at once and closes the list. The setting is global (ADR 0002).
+        composeRule.onNode(isSelectable() and hasText("随机顺序")).performScrollTo().performClick()
         composeRule.waitUntil(5_000) {
-            composeRule.onAllNodesWithText("随机顺序", substring = false).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(isSelectable() and hasText("随机顺序")).fetchSemanticsNodes().isEmpty()
         }
         assertThat(runBlocking { settings.deckOrdering.first() }).isEqualTo(DeckOrdering.SHUFFLED)
         Unit
     }
 
     @Test
-    fun phoneticPreferenceRow_defaultsToAmerican_thenCyclesAndPersists() = runBlocking {
+    fun phoneticPreferenceRow_listsAllThreeChoices_theCurrentOneMarked_andPersistsAPick() = runBlocking {
         settings.setPhoneticPreference(PhoneticPreference.US)
         renderWithVm(vm())
         composeRule.onNodeWithText("音标偏好").performScrollTo().assertIsDisplayed()
@@ -315,20 +375,28 @@ class MeScreenTest {
             composeRule.onAllNodesWithText("美式", substring = false).fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Tapping cycles US -> BOTH -> UK and persists the global setting (issue #58).
         composeRule.onNodeWithText("音标偏好").performClick()
-        composeRule.waitUntil(5_000) {
-            composeRule.onAllNodesWithText("英美", substring = false).fetchSemanticsNodes().isNotEmpty()
-        }
-        assertThat(runBlocking { settings.phoneticPreference.first() })
-            .isEqualTo(PhoneticPreference.BOTH)
+        awaitChoice("英式")
+        awaitChoice("美式")
+        awaitChoice("英美")
+        composeRule.onNode(isSelectable() and hasText("美式")).assertIsSelected()
+        composeRule.onNode(isSelectable() and hasText("英式")).assertIsNotSelected()
 
-        composeRule.onNodeWithText("音标偏好").performClick()
+        composeRule.onNode(isSelectable() and hasText("英美")).performScrollTo().performClick()
         composeRule.waitUntil(5_000) {
-            composeRule.onAllNodesWithText("英式", substring = false).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(isSelectable() and hasText("英美")).fetchSemanticsNodes().isEmpty()
         }
-        assertThat(runBlocking { settings.phoneticPreference.first() })
-            .isEqualTo(PhoneticPreference.UK)
+        assertThat(runBlocking { settings.phoneticPreference.first() }).isEqualTo(PhoneticPreference.BOTH)
+
+        // Opening again shows the new choice marked (issue #58).
+        composeRule.onNodeWithText("音标偏好").performClick()
+        awaitChoice("英式")
+        composeRule.onNode(isSelectable() and hasText("英美")).assertIsSelected()
+        composeRule.onNode(isSelectable() and hasText("英式")).performScrollTo().performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(isSelectable() and hasText("英式")).fetchSemanticsNodes().isEmpty()
+        }
+        assertThat(runBlocking { settings.phoneticPreference.first() }).isEqualTo(PhoneticPreference.UK)
         Unit
     }
 
@@ -365,7 +433,7 @@ class MeScreenTest {
         composeRule.onNodeWithText("关于", substring = false).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("关于 WordDrill").assertIsDisplayed()
-        composeRule.onNodeWithText("版本 0.3.0").assertIsDisplayed()
+        composeRule.onNodeWithText("版本 0.3.1").assertIsDisplayed()
     }
 
     @Test
@@ -377,13 +445,13 @@ class MeScreenTest {
         // Three label/value fact pairs replace the old provenance paragraph.
         composeRule.onNodeWithText("词表来源", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("教育部 2016 版四六级考试大纲", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("2025 年考研英语（一）考试大纲", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("词形说明", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("同一单词的不同拼写均已收录", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("词数说明", substring = false).assertIsDisplayed()
-        // The count value is manually broken into three short lines, each its own
-        // Text node.
+        // The count value is manually broken into short lines, each its own Text node.
         composeRule.onNodeWithText("由于官方词表对拼写相同的词重复计数", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("因此词数略少于官方数字", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("因此词数和官方数字略有出入", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("但收录词汇与考试大纲完全一致", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("词表来自教育部考试中心", substring = true).assertDoesNotExist()
     }
@@ -402,17 +470,41 @@ class MeScreenTest {
     }
 
     @Test
-    fun importDialog_showsOverwriteWarning_whenImportClicked() {
+    fun importRow_opensThePickerFirst_asksNothingBeforeAFileIsChosen() {
+        // pickedImport null: the picker is left without a file.
         renderWithVm(vm())
         composeRule.onNodeWithText("导入数据").performScrollTo()
         composeRule.onNodeWithText("导入数据").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("确认导入").assertIsDisplayed()
+        composeRule.onNodeWithText("确认导入").assertDoesNotExist()
+    }
+
+    @Test
+    fun import_onceAFileIsChosen_asksForConfirmation_andCancelKeepsTheData() {
+        val exportImport = exportImportVm()
+        renderWithVm(vm(), exportImportViewModel = exportImport, pickedImport = PICKED_BACKUP)
+        composeRule.onNodeWithText("导入数据").performScrollTo()
+        composeRule.onNodeWithText("导入数据").performClick()
+        awaitShown("确认导入")
         composeRule.onNodeWithText("当前全部数据被替换为文件中的数据").assertIsDisplayed()
         composeRule.onNodeWithText("覆盖导入").assertIsDisplayed()
         composeRule.onNodeWithText("取消", substring = false).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("确认导入").assertIsNotDisplayed()
+        awaitGone("确认导入")
+        assertThat(exportImport.status.value).isEqualTo(ExportImportStatus.Idle)
+    }
+
+    @Test
+    fun import_confirmStartsTheImportOfTheChosenFile() {
+        val exportImport = exportImportVm()
+        renderWithVm(vm(), exportImportViewModel = exportImport, pickedImport = PICKED_BACKUP)
+        composeRule.onNodeWithText("导入数据").performScrollTo()
+        composeRule.onNodeWithText("导入数据").performClick()
+        awaitShown("确认导入")
+        composeRule.onNodeWithText("覆盖导入", substring = false).performClick()
+        awaitGone("确认导入")
+        // The chosen address opens no stream, so the import reports a failure instead
+        // of touching the data; what matters here is that it ran at all.
+        composeRule.waitUntil(timeoutMillis = 10_000) { exportImport.status.value is ExportImportStatus.Failed }
     }
 
     @Test
@@ -508,6 +600,15 @@ class MeScreenTest {
                 .fetchSemanticsNodes().isEmpty()
         }
         composeRule.onNodeWithText(text, substring = substring).assertDoesNotExist()
+    }
+
+    /** A choice of an opened settings row; the row's own value shows the same text, so
+     *  only the selectable node counts. */
+    private fun awaitChoice(text: String) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodes(isSelectable() and hasText(text, substring = false))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test

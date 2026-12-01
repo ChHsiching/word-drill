@@ -21,6 +21,9 @@ class FileNotOpenableException(val uri: String) : Exception("file not openable: 
 /** The import summary names at most this many skipped words. */
 private const val MAX_NAMED_SKIPPED_WORDS = 3
 
+/** Progress reports for the row phase: at most this many, whatever the file size. */
+private const val MAX_PROGRESS_REPORTS = 100
+
 @Singleton
 class FileWordImporter @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -33,9 +36,17 @@ class FileWordImporter @Inject constructor(
     /**
      * @param filenameDecoded Display name for [uri], queried by the caller (SAF does not expose
      *   the file name on all Android versions); used to detect the format by extension.
+     * @param onProgress Rows handled so far and rows in the file. The total is 0 while the
+     *   file is still being read. It runs on [Dispatchers.IO], about a hundred times at most.
      */
-    suspend fun import(uri: Uri, bookName: String, filenameDecoded: String): ImportSummary =
+    suspend fun import(
+        uri: Uri,
+        bookName: String,
+        filenameDecoded: String,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): ImportSummary =
         withContext(Dispatchers.IO) {
+            onProgress(0, 0)
             val format = ImportFormat.byExtension(filenameDecoded)
             val rows = context.contentResolver.openInputStream(uri)?.use { stream ->
                 when (format) {
@@ -45,6 +56,7 @@ class FileWordImporter @Inject constructor(
                     ImportFormat.PDF -> PdfTableParser.parse(stream)
                 }
             } ?: throw FileNotOpenableException(uri.toString())
+            onProgress(0, rows.size)
 
             db.withTransaction {
                 val bookId = bookDao.insert(Book(name = bookName.trim(), isPreset = false))
@@ -57,12 +69,16 @@ class FileWordImporter @Inject constructor(
                         skippedWords.add(word)
                     }
                 }
-                for (row in rows) {
+                suspend fun importRow(row: ImportRow) {
                     if (row.word.isBlank()) {
                         skip(row.word)
-                        continue
+                        return
                     }
-                    val dictEntries = dictionaryDao.findByWord(row.word.lowercase())
+                    val lookup = row.word.lowercase()
+                    // The exact lookup runs on the word index; the case-folding one scans the
+                    // dictionary, so it only runs for the rows the exact lookup misses.
+                    val dictEntries = dictionaryDao.findByWordExact(lookup)
+                        .ifEmpty { dictionaryDao.findByWord(lookup) }
                     if (dictEntries.isNotEmpty()) {
                         val phonetic = dictEntries.first().phonetic
                         val wordId = wordDao.findOrInsertWord(row.word, phonetic)
@@ -71,7 +87,7 @@ class FileWordImporter @Inject constructor(
                         }
                         bookDao.linkBookWord(BookWord(bookId = bookId, wordId = wordId))
                         success++
-                        continue
+                        return
                     }
                     if (row.wordOnly) {
                         // Story 8: a word-only row (no pos/meaning columns) imports
@@ -80,13 +96,13 @@ class FileWordImporter @Inject constructor(
                         val wordId = wordDao.findOrInsertWord(row.word, null)
                         bookDao.linkBookWord(BookWord(bookId = bookId, wordId = wordId))
                         success++
-                        continue
+                        return
                     }
                     val phonetic = row.phonetic?.takeIf { it.isNotBlank() }
                     val senses = PosMeaningParser.parse(row.posMeaning ?: "")
                     if (phonetic == null && senses.isEmpty()) {
                         skip(row.word)
-                        continue
+                        return
                     }
                     val wordId = wordDao.findOrInsertWord(row.word, phonetic)
                     for ((pos, meaning) in senses) {
@@ -94,6 +110,14 @@ class FileWordImporter @Inject constructor(
                     }
                     bookDao.linkBookWord(BookWord(bookId = bookId, wordId = wordId))
                     success++
+                }
+                val reportEvery = maxOf(1, rows.size / MAX_PROGRESS_REPORTS)
+                rows.forEachIndexed { index, row ->
+                    importRow(row)
+                    val done = index + 1
+                    if (done % reportEvery == 0 || done == rows.size) {
+                        onProgress(done, rows.size)
+                    }
                 }
                 ImportSummary(success = success, skipped = skipped, skippedWords = skippedWords)
             }
