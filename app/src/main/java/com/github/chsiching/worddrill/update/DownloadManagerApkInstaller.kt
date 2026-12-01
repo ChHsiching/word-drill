@@ -1,88 +1,159 @@
 package com.github.chsiching.worddrill.update
 
 import android.app.DownloadManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageInstaller
 import android.net.Uri
-import android.os.Build
+import android.os.Environment
 import android.provider.Settings
-import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
 import com.github.chsiching.worddrill.R
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** The authority the manifest declares for the APK file provider. One spelling for the code
- *  and the test that checks it against the manifest. */
-internal const val FILE_PROVIDER_AUTHORITY = "com.github.chsiching.worddrill.fileprovider"
-
 /**
- * Real [ApkInstaller]: DownloadManager enqueues the APK into the app's external files
- * dir (no storage permission needed) and reports progress in its system notification;
- * on completion a registered receiver fires the ACTION_VIEW install intent with a
- * FileProvider content URI — the plain file path would trip FileUriExposedException
- * and be unreadable to the installer on API 24+.
+ * Real [ApkInstaller]. The DownloadManager fetches the APK into the app's external files dir,
+ * where no storage permission is needed, and reports progress in its notification. While it
+ * runs, the downloaded share is polled for the update dialog. When the download has finished,
+ * the APK is written into a PackageInstaller session and committed without asking the user,
+ * which the system honours for an app that updates itself with the install permission
+ * (ADR 0007).
  */
 @Singleton
 class DownloadManagerApkInstaller @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : ApkInstaller {
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    override val installEvents: SharedFlow<InstallEvent> = InstallResults.events
+
     private var downloadId: Long = -1
     private var completionReceiver: BroadcastReceiver? = null
+    private var progressJob: Job? = null
+    private var callbacks: Callbacks? = null
 
-    override fun canInstallApk(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            context.packageManager.canRequestPackageInstalls()
+    private class Callbacks(
+        val onProgress: (Float?) -> Unit,
+        val onInstalling: () -> Unit,
+        val onFailed: () -> Unit,
+    )
 
-    override fun downloadAndInstall(apkUrl: String, version: String, onFailed: () -> Unit) {
+    override fun canInstallApk(): Boolean = context.packageManager.canRequestPackageInstalls()
+
+    override fun downloadAndInstall(
+        apkUrl: String,
+        version: String,
+        onProgress: (Float?) -> Unit,
+        onInstalling: () -> Unit,
+        onFailed: () -> Unit,
+    ) {
+        cancelDownload()
         val request = DownloadManager.Request(Uri.parse(apkUrl))
             .setTitle(context.getString(R.string.update_notification_title, version))
             .setMimeType(APK_MIME)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(
                 context,
-                android.os.Environment.DIRECTORY_DOWNLOADS,
+                Environment.DIRECTORY_DOWNLOADS,
                 "worddrill-$version.apk",
             )
         val manager = context.getSystemService(DownloadManager::class.java) ?: return onFailed()
         val id = manager.enqueue(request)
-
-        // A previous interrupted download's receiver would now be orphaned; drop it.
-        unregisterCompletionReceiver()
         downloadId = id
+        callbacks = Callbacks(onProgress, onInstalling, onFailed)
+
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
                 if (intent.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
                 if (intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != id) return
                 unregisterCompletionReceiver()
-                // The receiver runs on the main thread of a foreground app: anything thrown here
-                // would close the app, so a failure ends in the download-failed notice.
-                try {
-                    when (queryStatus(id)) {
-                        DownloadManager.STATUS_SUCCESSFUL ->
-                            localFileOf(id)?.let { launchInstaller(it) } ?: onFailed()
-                        else -> onFailed()
-                    }
-                } catch (e: Exception) {
-                    onFailed()
+                progressJob?.cancel()
+                val current = callbacks
+                if (current != null && queryStatus(id) == DownloadManager.STATUS_SUCCESSFUL) {
+                    current.onProgress(1f)
+                    current.onInstalling()
+                    scope.launch(Dispatchers.IO) { install(localFileOf(id)) }
+                } else {
+                    current?.onFailed()
                 }
             }
         }
         completionReceiver = receiver
         // The completion broadcast comes from the download provider, another uid, so the
         // receiver has to be exported. Registered not exported, the system drops the broadcast
-        // without a word on Android 14 and later: the download finishes and the installer never
-        // opens.
-        androidx.core.content.ContextCompat.registerReceiver(
+        // without a word on Android 14 and later: the download finishes and nothing happens.
+        ContextCompat.registerReceiver(
             context,
             receiver,
             IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-            androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+            ContextCompat.RECEIVER_EXPORTED,
         )
+        progressJob = scope.launch {
+            while (isActive) {
+                callbacks?.onProgress(downloadedShare(id))
+                delay(PROGRESS_PERIOD_MS)
+            }
+        }
+    }
+
+    override fun cancelDownload() {
+        progressJob?.cancel()
+        progressJob = null
+        unregisterCompletionReceiver()
+        if (downloadId != -1L) {
+            context.getSystemService(DownloadManager::class.java)?.remove(downloadId)
+            downloadId = -1L
+        }
+        callbacks = null
+    }
+
+    /** Writes the downloaded package into an install session and commits it. The system
+     *  replaces the app when it succeeds and reports through [UpdateInstallReceiver] when it
+     *  needs the user or refuses. */
+    private fun install(apk: File?) {
+        if (apk == null) {
+            InstallResults.events.tryEmit(InstallEvent.Failed)
+            return
+        }
+        try {
+            val installer = context.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            params.setAppPackageName(context.packageName)
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            val sessionId = installer.createSession(params)
+            installer.openSession(sessionId).use { session ->
+                session.openWrite("apk", 0, apk.length()).use { out ->
+                    apk.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                val result = Intent(context, UpdateInstallReceiver::class.java)
+                    .setAction(UpdateInstallReceiver.ACTION)
+                val sender = PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    result,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                )
+                session.commit(sender.intentSender)
+            }
+        } catch (e: Exception) {
+            InstallResults.events.tryEmit(InstallEvent.Failed)
+        }
     }
 
     private fun queryStatus(id: Long): Int {
@@ -110,14 +181,18 @@ class DownloadManagerApkInstaller @Inject constructor(
         return null
     }
 
-    private fun launchInstaller(apk: File) {
-        val contentUri = FileProvider.getUriForFile(context, FILE_PROVIDER_AUTHORITY, apk)
-        val install = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(contentUri, APK_MIME)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            // Broadcast context: the install activity must not need our task stack.
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(install)
+    /** The downloaded share of the running download, or null while the size is unknown. */
+    private fun downloadedShare(id: Long): Float? {
+        val manager = context.getSystemService(DownloadManager::class.java) ?: return null
+        val query = DownloadManager.Query().setFilterById(id)
+        manager.query(query)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val done = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                if (total > 0) return (done.toDouble() / total).toFloat().coerceIn(0f, 1f)
+            }
+        }
+        return null
     }
 
     private fun unregisterCompletionReceiver() {
@@ -125,10 +200,9 @@ class DownloadManagerApkInstaller @Inject constructor(
         completionReceiver = null
     }
 
-    private val packageName: String get() = context.packageName
-
     companion object {
         private const val APK_MIME = "application/vnd.android.package-archive"
+        private const val PROGRESS_PERIOD_MS = 500L
 
         /** Intent for the unknown-app-sources settings page of this app. */
         fun installPermissionIntent(context: Context): Intent =

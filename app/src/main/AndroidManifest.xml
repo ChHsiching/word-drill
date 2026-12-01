@@ -3,8 +3,10 @@
 
     <!-- The update check and APK download need network access. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Android 8+: installing APKs from the app's own downloader requires this. -->
+    <!-- The app installs its own updates from its own download. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Lets an update session of this app install without asking the user (ADR 0007). -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <application
         android:name=".WordDrillApp"
@@ -25,17 +27,10 @@
             </intent-filter>
         </activity>
 
-        <!-- Serves the downloaded APK to the system installer; a bare file:// URI
-             would be unreadable to the installer (FileUriExposedException) on API 24+. -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
+        <!-- Takes the result of the update's install session; the session's pending intent names it. -->
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

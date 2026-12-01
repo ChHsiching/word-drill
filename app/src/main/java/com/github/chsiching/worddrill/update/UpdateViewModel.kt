@@ -19,16 +19,28 @@ sealed interface UpdateUiState {
 
     data class Available(val release: ReleaseInfo) : UpdateUiState
 
+    /** 立即更新 was tapped and the system does not let this app install packages yet. */
+    data object NeedInstallPermission : UpdateUiState
+
+    /** The download runs. `percent` is null while the size is unknown. */
+    data class Downloading(val release: ReleaseInfo, val percent: Int?) : UpdateUiState
+
+    /** The package is with the system, which installs it now. The app closes when it is done. */
+    data object Installing : UpdateUiState
+
     /** Manual check found nothing newer: result dialog in the Me tab. */
     data object UpToDate : UpdateUiState
 
-    /** Check or download failure: dialog in the Me tab, banner from the launch gate. */
+    /** Check, download or install failure: dialog in the Me tab, banner from the launch gate. */
     data class Notice(val messageRes: Int) : UpdateUiState
 }
 
 sealed interface UpdateEvent {
     /** The install-packages permission is missing; the UI must open system settings. */
     data object RequestInstallPermission : UpdateEvent
+
+    /** The system wants the user before it installs; [open] shows the system's page. */
+    data class OpenInstallConfirmation(val open: () -> Unit) : UpdateEvent
 }
 
 @HiltViewModel
@@ -47,6 +59,25 @@ class UpdateViewModel @Inject constructor(
     private var checkStarted = false
     private var dismissed = false
     private var pendingDownload: ReleaseInfo? = null
+
+    init {
+        viewModelScope.launch {
+            installer.installEvents.collect { event ->
+                when (event) {
+                    is InstallEvent.NeedsUser -> {
+                        // The system's page owns the outcome from here.
+                        _state.value = UpdateUiState.Idle
+                        _events.tryEmit(UpdateEvent.OpenInstallConfirmation(event.open))
+                    }
+
+                    InstallEvent.Failed ->
+                        if (_state.value is UpdateUiState.Downloading || _state.value is UpdateUiState.Installing) {
+                            _state.value = UpdateUiState.Notice(R.string.update_install_failed)
+                        }
+                }
+            }
+        }
+    }
 
     /** Launch check (post-splash). Rotation re-triggers this; it must run only once. */
     fun checkForUpdate() {
@@ -89,37 +120,68 @@ class UpdateViewModel @Inject constructor(
         val release = (_state.value as? UpdateUiState.Available)?.release ?: return
         if (!installer.canInstallApk()) {
             pendingDownload = release
-            _events.tryEmit(UpdateEvent.RequestInstallPermission)
+            _state.value = UpdateUiState.NeedInstallPermission
             return
         }
         startDownload(release)
     }
 
+    /** 去设置 on the install permission dialog: the UI opens the system's page. */
+    fun openInstallPermissionSettings() {
+        if (_state.value != UpdateUiState.NeedInstallPermission) return
+        _events.tryEmit(UpdateEvent.RequestInstallPermission)
+    }
+
     /** Called when the user returns from the unknown-app-sources settings screen. */
     fun onInstallPermissionResult() {
         val release = pendingDownload ?: return
+        pendingDownload = null
         if (installer.canInstallApk()) {
-            pendingDownload = null
             startDownload(release)
+        } else {
+            _state.value = UpdateUiState.Available(release)
         }
     }
 
-    /** Later (R.string.update_action_later) / scrim tap: gone until the next launch. */
+    /** Later (R.string.update_action_later), Back on the update dialog, or 取消 on the
+     *  install permission dialog: gone until the next launch or the next manual check. */
     fun dismissDialog() {
-        dismissed = true
+        if (_state.value is UpdateUiState.Available) dismissed = true
+        pendingDownload = null
         _state.value = UpdateUiState.Idle
     }
 
+    /** 取消 while the download runs: the download is removed and the update dialog returns. */
+    fun cancelDownload() {
+        val state = _state.value as? UpdateUiState.Downloading ?: return
+        installer.cancelDownload()
+        _state.value = UpdateUiState.Available(state.release)
+    }
+
+    /** Scrim tap or 关闭 on the failure banner: gone until the next launch. */
     fun dismissNotice() {
         dismissed = true
         _state.value = UpdateUiState.Idle
     }
 
     private fun startDownload(release: ReleaseInfo) {
-        // Progress lives in the DownloadManager notification; the dialog just closes.
-        _state.value = UpdateUiState.Idle
-        installer.downloadAndInstall(release.apkUrl, release.version) {
-            _state.value = UpdateUiState.Notice(R.string.update_download_failed)
-        }
+        _state.value = UpdateUiState.Downloading(release, null)
+        installer.downloadAndInstall(
+            release.apkUrl,
+            release.version,
+            onProgress = { share ->
+                if (_state.value is UpdateUiState.Downloading) {
+                    _state.value = UpdateUiState.Downloading(release, percentOf(share))
+                }
+            },
+            onInstalling = {
+                if (_state.value is UpdateUiState.Downloading) _state.value = UpdateUiState.Installing
+            },
+            onFailed = {
+                _state.value = UpdateUiState.Notice(R.string.update_download_failed)
+            },
+        )
     }
+
+    private fun percentOf(share: Float?): Int? = share?.let { Math.round(it * 100).coerceIn(0, 100) }
 }

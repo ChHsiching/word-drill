@@ -2,9 +2,16 @@ package com.github.chsiching.worddrill.update
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -33,7 +40,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.chsiching.worddrill.R
 import com.github.chsiching.worddrill.ui.theme.DialogButton
 import com.github.chsiching.worddrill.ui.theme.DialogButtonStyle
+import com.github.chsiching.worddrill.ui.theme.DialogFact
+import com.github.chsiching.worddrill.ui.theme.DialogFacts
 import com.github.chsiching.worddrill.ui.theme.WordDrillDialog
+import com.github.chsiching.worddrill.ui.theme.wordDrillColors
 
 /**
  * Production entry: hosts the update ViewModel, runs the silent launch check, and
@@ -54,27 +64,49 @@ fun UpdateGate(modifier: Modifier = Modifier) {
 }
 
 /**
- * Me-tab host for the manual check-update row (#59): renders the shared update dialog
- * while an update is available and bridges the install-permission event. The result
- * dialogs (up-to-date / errors) stay in MeScreen, which owns the manual-check flow.
+ * Me-tab host for the manual check-update row (#59): renders the update dialogs while an
+ * update is on its way and bridges the install-permission event. The result dialogs
+ * (up-to-date / errors) stay in MeScreen, which owns the manual-check flow.
  */
 @Composable
 fun UpdateDialogHost(viewModel: UpdateViewModel) {
-    val requestPermission = rememberInstallPermissionRequest(viewModel)
     val state by viewModel.state.collectAsStateWithLifecycle()
+    CollectInstallEvents(viewModel, rememberInstallPermissionRequest(viewModel))
+    UpdateDialogs(state, viewModel)
+}
+
+/** Opens what the view model asks for: the permission page, or the system's own confirmation. */
+@Composable
+private fun CollectInstallEvents(viewModel: UpdateViewModel, requestPermission: () -> Unit) {
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 UpdateEvent.RequestInstallPermission -> requestPermission()
+                is UpdateEvent.OpenInstallConfirmation -> event.open()
             }
         }
     }
-    (state as? UpdateUiState.Available)?.let { available ->
-        UpdateDialog(
-            state = available,
+}
+
+/** The dialog for every state that has one; the other states are rendered by the host. */
+@Composable
+private fun UpdateDialogs(state: UpdateUiState, viewModel: UpdateViewModel) {
+    when (state) {
+        UpdateUiState.Idle, UpdateUiState.UpToDate, is UpdateUiState.Notice -> Unit
+        is UpdateUiState.Available -> UpdateDialog(
+            state = state,
             onUpdateNow = viewModel::updateNow,
             onDismiss = viewModel::dismissDialog,
         )
+        UpdateUiState.NeedInstallPermission -> InstallPermissionDialog(
+            onGoToSettings = viewModel::openInstallPermissionSettings,
+            onCancel = viewModel::dismissDialog,
+        )
+        is UpdateUiState.Downloading -> UpdateProgressDialog(
+            percent = state.percent,
+            onCancel = viewModel::cancelDownload,
+        )
+        UpdateUiState.Installing -> UpdateProgressDialog(percent = 100, onCancel = null)
     }
 }
 
@@ -107,23 +139,10 @@ fun UpdateContent(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    LaunchedEffect(viewModel) {
-        viewModel.events.collect { event ->
-            when (event) {
-                UpdateEvent.RequestInstallPermission -> onRequestInstallPermission()
-            }
-        }
-    }
-    when (val current = state) {
-        UpdateUiState.Idle -> Unit
-        // Only the Me tab's manual check sets this; MeScreen renders the dialog.
-        UpdateUiState.UpToDate -> Unit
-        is UpdateUiState.Available -> UpdateDialog(
-            state = current,
-            onUpdateNow = viewModel::updateNow,
-            onDismiss = viewModel::dismissDialog,
-        )
-        is UpdateUiState.Notice -> UpdateNoticeBanner(
+    CollectInstallEvents(viewModel, onRequestInstallPermission)
+    UpdateDialogs(state, viewModel)
+    (state as? UpdateUiState.Notice)?.let { current ->
+        UpdateNoticeBanner(
             message = stringResource(current.messageRes),
             onDismiss = viewModel::dismissNotice,
             modifier = modifier,
@@ -138,7 +157,6 @@ private fun UpdateDialog(
     onDismiss: () -> Unit,
 ) {
     WordDrillDialog(
-        // Scrim tap lands here too — same as the later button.
         onDismissRequest = onDismiss,
         title = stringResource(R.string.update_dialog_title),
         message = stringResource(R.string.update_dialog_version, state.release.version),
@@ -171,6 +189,114 @@ private fun UpdateDialog(
             )
         },
     )
+}
+
+/** The first update of an install: why the system's page opens, that it is once, what to do. */
+@Composable
+private fun InstallPermissionDialog(onGoToSettings: () -> Unit, onCancel: () -> Unit) {
+    WordDrillDialog(
+        onDismissRequest = onCancel,
+        title = stringResource(R.string.update_permission_title),
+        content = {
+            DialogFacts {
+                DialogFact(
+                    label = stringResource(R.string.update_permission_fact_reason_label),
+                    lines = listOf(stringResource(R.string.update_permission_fact_reason_line)),
+                )
+                DialogFact(
+                    label = stringResource(R.string.update_permission_fact_once_label),
+                    lines = listOf(stringResource(R.string.update_permission_fact_once_line)),
+                )
+                DialogFact(
+                    label = stringResource(R.string.update_permission_fact_after_label),
+                    lines = listOf(
+                        stringResource(R.string.update_permission_fact_after_line1),
+                        stringResource(R.string.update_permission_fact_after_line2),
+                    ),
+                )
+            }
+        },
+        buttons = {
+            DialogButton(
+                text = stringResource(R.string.me_cancel),
+                onClick = onCancel,
+                style = DialogButtonStyle.Cancel,
+            )
+            DialogButton(
+                text = stringResource(R.string.update_permission_go),
+                onClick = onGoToSettings,
+                style = DialogButtonStyle.Primary,
+            )
+        },
+    )
+}
+
+/** The update on its way. [onCancel] is null once the package is with the system: nothing can
+ *  be stopped then, and the app closes when the install has finished. */
+@Composable
+private fun UpdateProgressDialog(percent: Int?, onCancel: (() -> Unit)?) {
+    val installing = onCancel == null
+    WordDrillDialog(
+        onDismissRequest = {},
+        title = stringResource(R.string.update_progress_title),
+        message = stringResource(
+            when {
+                installing -> R.string.update_progress_installing
+                percent != null -> R.string.update_progress_downloading
+                else -> R.string.update_progress_downloading_unknown
+            },
+            *(if (!installing && percent != null) arrayOf(percent) else emptyArray()),
+        ),
+        content = if (installing) {
+            {
+                DialogFacts {
+                    DialogFact(
+                        label = stringResource(R.string.update_progress_installing_fact_label),
+                        lines = listOf(stringResource(R.string.update_progress_installing_fact_line)),
+                    )
+                }
+            }
+        } else {
+            { UpdateProgressTrack(percent) }
+        },
+        buttons = {
+            onCancel?.let {
+                DialogButton(
+                    text = stringResource(R.string.me_cancel),
+                    onClick = it,
+                    style = DialogButtonStyle.Cancel,
+                )
+            }
+        },
+        dismissOnBackPress = false,
+    )
+}
+
+/** The stats card's progress track: the same 6dp bar, the same fill, the same motion. */
+@Composable
+private fun UpdateProgressTrack(percent: Int?) {
+    val fraction by animateFloatAsState(
+        targetValue = ((percent ?: 0) / 100f).coerceIn(0f, 1f),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "updateProgress",
+    )
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .background(MaterialTheme.wordDrillColors.progressTrack, RoundedCornerShape(3.dp)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(fraction)
+                .height(6.dp)
+                .background(colors.onSurface, RoundedCornerShape(3.dp)),
+        )
+    }
 }
 
 @Composable
