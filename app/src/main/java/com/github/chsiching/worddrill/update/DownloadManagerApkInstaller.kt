@@ -15,6 +15,10 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** The authority the manifest declares for the APK file provider. One spelling for the code
+ *  and the test that checks it against the manifest. */
+internal const val FILE_PROVIDER_AUTHORITY = "com.github.chsiching.worddrill.fileprovider"
+
 /**
  * Real [ApkInstaller]: DownloadManager enqueues the APK into the app's external files
  * dir (no storage permission needed) and reports progress in its system notification;
@@ -55,18 +59,29 @@ class DownloadManagerApkInstaller @Inject constructor(
                 if (intent.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
                 if (intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != id) return
                 unregisterCompletionReceiver()
-                when (queryStatus(id)) {
-                    DownloadManager.STATUS_SUCCESSFUL -> launchInstaller(localFileOf(id))
-                    else -> onFailed()
+                // The receiver runs on the main thread of a foreground app: anything thrown here
+                // would close the app, so a failure ends in the download-failed notice.
+                try {
+                    when (queryStatus(id)) {
+                        DownloadManager.STATUS_SUCCESSFUL ->
+                            localFileOf(id)?.let { launchInstaller(it) } ?: onFailed()
+                        else -> onFailed()
+                    }
+                } catch (e: Exception) {
+                    onFailed()
                 }
             }
         }
         completionReceiver = receiver
+        // The completion broadcast comes from the download provider, another uid, so the
+        // receiver has to be exported. Registered not exported, the system drops the broadcast
+        // without a word on Android 14 and later: the download finishes and the installer never
+        // opens.
         androidx.core.content.ContextCompat.registerReceiver(
             context,
             receiver,
             IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
         )
     }
 
@@ -95,9 +110,8 @@ class DownloadManagerApkInstaller @Inject constructor(
         return null
     }
 
-    private fun launchInstaller(apk: File?) {
-        val file = apk ?: return
-        val contentUri = FileProvider.getUriForFile(context, "$packageName.fileProvider", file)
+    private fun launchInstaller(apk: File) {
+        val contentUri = FileProvider.getUriForFile(context, FILE_PROVIDER_AUTHORITY, apk)
         val install = Intent(Intent.ACTION_VIEW)
             .setDataAndType(contentUri, APK_MIME)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
