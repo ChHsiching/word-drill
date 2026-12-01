@@ -1,6 +1,5 @@
 package com.github.chsiching.worddrill.ui.navigation
 
-import android.os.Build
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -264,8 +263,6 @@ private fun PillNav(
     val selectedIndex = selectedTabIndexForRoute(currentRoute)
     val indicatorColor = MaterialTheme.colorScheme.onSurface
     val surface = MaterialTheme.colorScheme.surface
-    // The frosted glass needs RenderEffect; older systems keep the translucent pill.
-    val frosted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     var pillBounds by remember { mutableStateOf(Rect.Zero) }
     val blurPx = with(LocalDensity.current) { PillBlur.toPx() }
 
@@ -282,14 +279,13 @@ private fun PillNav(
     )
 
     Surface(
-        color = if (frosted) Color.Transparent else surface.copy(alpha = 0.85f),
+        color = Color.Transparent,
         shape = RoundedCornerShape(100.dp),
         shadowElevation = 4.dp,
         border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.wordDrillColors.separator),
         modifier = modifier.onGloballyPositioned { pillBounds = it.boundsInRoot() },
     ) {
         Box {
-            if (frosted) {
             FrostedBackdrop(
                 pageLayer = pageLayer,
                 origin = pillBounds.topLeft,
@@ -299,7 +295,6 @@ private fun PillNav(
                 tint = surface.copy(alpha = PILL_TINT_ALPHA),
                 modifier = Modifier.matchParentSize(),
             )
-            }
             Row(
             modifier = Modifier
                 .padding(6.dp)

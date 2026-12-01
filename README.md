@@ -61,7 +61,7 @@ WordDrill 是一个靠**不断滑动浏览**做被动重复记忆的闪卡 App�
 | 内置词典 | 有道词典（~10 万词） |
 | 文件解析 | 手写 OOXML（xlsx）+ PdfBox-Android（pdf）|
 | 构建 | Gradle Kotlin DSL + Compose BOM |
-| 最低 SDK | API 26（Android 8.0）|
+| 最低 SDK | API 31（Android 12）|
 
 ## 构建
 
