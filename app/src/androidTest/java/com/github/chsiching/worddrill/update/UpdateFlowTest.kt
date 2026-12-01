@@ -3,24 +3,18 @@ package com.github.chsiching.worddrill.update
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.click
-import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.chsiching.worddrill.R
 import com.github.chsiching.worddrill.ui.theme.WordDrillTheme
+import com.github.chsiching.worddrill.ui.theme.tapOutsideTheDialog
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,40 +43,9 @@ class UpdateFlowTest {
         override suspend fun checkForUpdate() = result
     }
 
-    private class FakeInstaller(var canInstall: Boolean = true) : ApkInstaller {
-        val downloads = mutableListOf<Pair<String, String>>()
-        private val events = MutableSharedFlow<InstallEvent>(extraBufferCapacity = 4)
-        var onProgress: ((Float?) -> Unit)? = null
-        var onInstalling: (() -> Unit)? = null
-        var cancelled = 0
-
-        override fun canInstallApk() = canInstall
-
-        override val installEvents: SharedFlow<InstallEvent> get() = events
-
-        override fun downloadAndInstall(
-            apkUrl: String,
-            version: String,
-            onProgress: (Float?) -> Unit,
-            onInstalling: () -> Unit,
-            onFailed: () -> Unit,
-        ) {
-            downloads += apkUrl to version
-            this.onProgress = onProgress
-            this.onInstalling = onInstalling
-        }
-
-        override fun cancelDownload() {
-            cancelled++
-        }
-
-        /** The system reports something about the install step. */
-        fun systemReports(event: InstallEvent) = runBlocking { events.emit(event) }
-    }
-
     private fun setContentWith(
         checkerResult: UpdateCheckResult,
-        installer: FakeInstaller,
+        installer: FakeApkInstaller,
         onPermissionRequest: () -> Unit = {},
     ): UpdateViewModel {
         val vm = UpdateViewModel(FakeChecker(checkerResult), installer, UpdateCheckCache())
@@ -118,14 +81,9 @@ class UpdateFlowTest {
         composeRule.onNodeWithText(text, substring = substring).assertDoesNotExist()
     }
 
-    private fun tapOutsideTheDialog() {
-        composeRule.onNode(isDialog()).performTouchInput { click(Offset(2f, 2f)) }
-        composeRule.waitForIdle()
-    }
-
     @Test
     fun newerRelease_showsDialogWithVersionAndNotes() {
-        setContentWith(UpdateCheckResult.UpdateAvailable(release), FakeInstaller())
+        setContentWith(UpdateCheckResult.UpdateAvailable(release), FakeApkInstaller())
 
         awaitShown("发现新版本", substring = false)
         awaitShown("版本 0.3.0", substring = false)
@@ -139,7 +97,7 @@ class UpdateFlowTest {
         // The checker's releases-page fallback carries no release notes.
         setContentWith(
             UpdateCheckResult.UpdateAvailable(release.copy(notes = "")),
-            FakeInstaller(),
+            FakeApkInstaller(),
         )
 
         awaitShown("发现新版本", substring = false)
@@ -151,17 +109,17 @@ class UpdateFlowTest {
 
     @Test
     fun tapOutsideTheUpdateDialog_keepsItOpen() {
-        setContentWith(UpdateCheckResult.UpdateAvailable(release), FakeInstaller())
+        setContentWith(UpdateCheckResult.UpdateAvailable(release), FakeApkInstaller())
         awaitShown("立即更新", substring = false)
 
-        tapOutsideTheDialog()
+        composeRule.tapOutsideTheDialog()
 
         awaitShown("发现新版本", substring = false)
     }
 
     @Test
     fun back_closesTheUpdateDialog() {
-        setContentWith(UpdateCheckResult.UpdateAvailable(release), FakeInstaller())
+        setContentWith(UpdateCheckResult.UpdateAvailable(release), FakeApkInstaller())
         awaitShown("立即更新", substring = false)
 
         Espresso.pressBack()
@@ -172,7 +130,7 @@ class UpdateFlowTest {
 
     @Test
     fun updateNow_withInstallPermission_showsTheDownloadAndStartsIt() {
-        val installer = FakeInstaller(canInstall = true)
+        val installer = FakeApkInstaller(canInstall = true)
         setContentWith(UpdateCheckResult.UpdateAvailable(release), installer)
         awaitShown("立即更新", substring = false)
 
@@ -187,7 +145,7 @@ class UpdateFlowTest {
 
     @Test
     fun downloadProgress_showsThePercent_thenTheInstallShowsItsLine() {
-        val installer = FakeInstaller(canInstall = true)
+        val installer = FakeApkInstaller(canInstall = true)
         setContentWith(UpdateCheckResult.UpdateAvailable(release), installer)
         awaitShown("立即更新", substring = false)
         composeRule.onNodeWithText("立即更新").performClick()
@@ -204,7 +162,7 @@ class UpdateFlowTest {
 
     @Test
     fun back_leavesTheProgressDialogOpen() {
-        val installer = FakeInstaller(canInstall = true)
+        val installer = FakeApkInstaller(canInstall = true)
         setContentWith(UpdateCheckResult.UpdateAvailable(release), installer)
         awaitShown("立即更新", substring = false)
         composeRule.onNodeWithText("立即更新").performClick()
@@ -218,7 +176,7 @@ class UpdateFlowTest {
 
     @Test
     fun cancelDuringTheDownload_returnsToTheUpdateDialog() {
-        val installer = FakeInstaller(canInstall = true)
+        val installer = FakeApkInstaller(canInstall = true)
         setContentWith(UpdateCheckResult.UpdateAvailable(release), installer)
         awaitShown("立即更新", substring = false)
         composeRule.onNodeWithText("立即更新").performClick()
@@ -233,7 +191,7 @@ class UpdateFlowTest {
 
     @Test
     fun systemNeedsTheUser_opensItsPage() {
-        val installer = FakeInstaller(canInstall = true)
+        val installer = FakeApkInstaller(canInstall = true)
         setContentWith(UpdateCheckResult.UpdateAvailable(release), installer)
         awaitShown("立即更新", substring = false)
         composeRule.onNodeWithText("立即更新").performClick()
@@ -248,7 +206,7 @@ class UpdateFlowTest {
 
     @Test
     fun installFailure_showsTheFailureNotice() {
-        val installer = FakeInstaller(canInstall = true)
+        val installer = FakeApkInstaller(canInstall = true)
         setContentWith(UpdateCheckResult.UpdateAvailable(release), installer)
         awaitShown("立即更新", substring = false)
         composeRule.onNodeWithText("立即更新").performClick()
@@ -265,7 +223,7 @@ class UpdateFlowTest {
     @Test
     fun updateNow_withoutInstallPermission_showsThePermissionDialogAndNothingDownloads() {
         var permissionRequests = 0
-        val installer = FakeInstaller(canInstall = false)
+        val installer = FakeApkInstaller(canInstall = false)
         setContentWith(
             UpdateCheckResult.UpdateAvailable(release),
             installer,
@@ -290,7 +248,7 @@ class UpdateFlowTest {
     @Test
     fun goToSettings_opensTheSystemPage_andTheReturnWithThePermissionDownloads() {
         var permissionRequests = 0
-        val installer = FakeInstaller(canInstall = false)
+        val installer = FakeApkInstaller(canInstall = false)
         val vm = setContentWith(
             UpdateCheckResult.UpdateAvailable(release),
             installer,
@@ -318,7 +276,7 @@ class UpdateFlowTest {
 
     @Test
     fun cancelOnThePermissionDialog_closesIt_andALateReturnStartsNothing() {
-        val installer = FakeInstaller(canInstall = false)
+        val installer = FakeApkInstaller(canInstall = false)
         val vm = setContentWith(UpdateCheckResult.UpdateAvailable(release), installer)
         awaitShown("立即更新", substring = false)
         composeRule.onNodeWithText("立即更新").performClick()
@@ -335,7 +293,7 @@ class UpdateFlowTest {
 
     @Test
     fun later_dismissesDialog_andDoesNotReappearOnRecheck() {
-        val vm = setContentWith(UpdateCheckResult.UpdateAvailable(release), FakeInstaller())
+        val vm = setContentWith(UpdateCheckResult.UpdateAvailable(release), FakeApkInstaller())
         awaitShown("暂不更新", substring = false)
 
         composeRule.onNodeWithText("暂不更新").performClick()
@@ -349,7 +307,7 @@ class UpdateFlowTest {
 
     @Test
     fun upToDate_showsNoUi() {
-        setContentWith(UpdateCheckResult.UpToDate, FakeInstaller())
+        setContentWith(UpdateCheckResult.UpToDate, FakeApkInstaller())
 
         composeRule.onNodeWithText("发现新版本").assertDoesNotExist()
         composeRule.onNodeWithText("无法连接 GitHub").assertDoesNotExist()
@@ -360,7 +318,7 @@ class UpdateFlowTest {
         // One setContent for the whole test (the activity rejects a second), so the
         // host composes whatever ViewModel the holder points at, one per failure id.
         val checker = FakeChecker(UpdateCheckResult.CheckFailed(R.string.update_error_dns))
-        val vmHolder = mutableStateOf(UpdateViewModel(checker, FakeInstaller(), UpdateCheckCache()))
+        val vmHolder = mutableStateOf(UpdateViewModel(checker, FakeApkInstaller(), UpdateCheckCache()))
         composeRule.setContent {
             WordDrillTheme {
                 Surface {
@@ -381,7 +339,7 @@ class UpdateFlowTest {
         ).forEach { messageRes ->
             checker.result = UpdateCheckResult.CheckFailed(messageRes)
             composeRule.runOnIdle {
-                vmHolder.value = UpdateViewModel(checker, FakeInstaller(), UpdateCheckCache())
+                vmHolder.value = UpdateViewModel(checker, FakeApkInstaller(), UpdateCheckCache())
             }
             composeRule.runOnIdle { vmHolder.value.checkForUpdate() }
             composeRule.waitForIdle()
@@ -399,7 +357,7 @@ class UpdateFlowTest {
     fun noticeDismiss_removesBanner() {
         val vm = setContentWith(
             UpdateCheckResult.CheckFailed(R.string.update_error_dns),
-            FakeInstaller(),
+            FakeApkInstaller(),
         )
         composeRule.runOnIdle { vm.manualCheck() }
         awaitShown("网络不可用，请检查网络连接", substring = false)

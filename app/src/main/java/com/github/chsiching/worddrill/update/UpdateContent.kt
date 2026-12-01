@@ -8,7 +8,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -102,11 +104,11 @@ private fun UpdateDialogs(state: UpdateUiState, viewModel: UpdateViewModel) {
             onGoToSettings = viewModel::openInstallPermissionSettings,
             onCancel = viewModel::dismissDialog,
         )
-        is UpdateUiState.Downloading -> UpdateProgressDialog(
+        is UpdateUiState.Downloading -> DownloadDialog(
             percent = state.percent,
             onCancel = viewModel::cancelDownload,
         )
-        UpdateUiState.Installing -> UpdateProgressDialog(percent = 100, onCancel = null)
+        UpdateUiState.Installing -> InstallingDialog()
     }
 }
 
@@ -191,7 +193,8 @@ private fun UpdateDialog(
     )
 }
 
-/** The first update of an install: why the system's page opens, that it is once, what to do. */
+/** The first update of an install explains why the system's page opens, that it happens once, and what
+ *  to do there. */
 @Composable
 private fun InstallPermissionDialog(onGoToSettings: () -> Unit, onCancel: () -> Unit) {
     WordDrillDialog(
@@ -231,43 +234,53 @@ private fun InstallPermissionDialog(onGoToSettings: () -> Unit, onCancel: () -> 
     )
 }
 
-/** The update on its way. [onCancel] is null once the package is with the system: nothing can
- *  be stopped then, and the app closes when the install has finished. */
+/** The download on its way, with its share and a way out. */
 @Composable
-private fun UpdateProgressDialog(percent: Int?, onCancel: (() -> Unit)?) {
-    val installing = onCancel == null
+private fun DownloadDialog(percent: Int?, onCancel: () -> Unit) {
+    UpdateProgressDialog(
+        message = stringResource(
+            if (percent != null) R.string.update_progress_downloading else R.string.update_progress_downloading_unknown,
+            *(if (percent != null) arrayOf(percent) else emptyArray()),
+        ),
+        content = { UpdateProgressTrack(percent) },
+        buttons = {
+            DialogButton(
+                text = stringResource(R.string.me_cancel),
+                onClick = onCancel,
+                style = DialogButtonStyle.Cancel,
+            )
+        },
+    )
+}
+
+/** The package is with the system. Nothing can be stopped, and the app closes when the install
+ *  has finished, so the dialog has no button and no way to close it. */
+@Composable
+private fun InstallingDialog() {
+    UpdateProgressDialog(message = stringResource(R.string.update_progress_installing)) {
+        DialogFacts {
+            DialogFact(
+                label = stringResource(R.string.update_progress_installing_fact_label),
+                lines = listOf(stringResource(R.string.update_progress_installing_fact_line)),
+            )
+        }
+    }
+}
+
+/** The dialog of an update on its way: one title, one line of status, the content and the
+ *  buttons the phase needs. It never closes on its own. */
+@Composable
+private fun UpdateProgressDialog(
+    message: String,
+    buttons: @Composable RowScope.() -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
     WordDrillDialog(
         onDismissRequest = {},
         title = stringResource(R.string.update_progress_title),
-        message = stringResource(
-            when {
-                installing -> R.string.update_progress_installing
-                percent != null -> R.string.update_progress_downloading
-                else -> R.string.update_progress_downloading_unknown
-            },
-            *(if (!installing && percent != null) arrayOf(percent) else emptyArray()),
-        ),
-        content = if (installing) {
-            {
-                DialogFacts {
-                    DialogFact(
-                        label = stringResource(R.string.update_progress_installing_fact_label),
-                        lines = listOf(stringResource(R.string.update_progress_installing_fact_line)),
-                    )
-                }
-            }
-        } else {
-            { UpdateProgressTrack(percent) }
-        },
-        buttons = {
-            onCancel?.let {
-                DialogButton(
-                    text = stringResource(R.string.me_cancel),
-                    onClick = it,
-                    style = DialogButtonStyle.Cancel,
-                )
-            }
-        },
+        message = message,
+        content = content,
+        buttons = buttons,
         dismissOnBackPress = false,
     )
 }

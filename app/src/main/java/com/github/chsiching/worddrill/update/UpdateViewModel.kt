@@ -31,7 +31,8 @@ sealed interface UpdateUiState {
     /** Manual check found nothing newer: result dialog in the Me tab. */
     data object UpToDate : UpdateUiState
 
-    /** Check, download or install failure: dialog in the Me tab, banner from the launch gate. */
+    /** Check, download or install failure. It shows as a dialog in the Me tab and as a banner
+     *  from the launch gate. */
     data class Notice(val messageRes: Int) : UpdateUiState
 }
 
@@ -126,7 +127,7 @@ class UpdateViewModel @Inject constructor(
         startDownload(release)
     }
 
-    /** 去设置 on the install permission dialog: the UI opens the system's page. */
+    /** 去设置 on the install permission dialog. The UI opens the system's page. */
     fun openInstallPermissionSettings() {
         if (_state.value != UpdateUiState.NeedInstallPermission) return
         _events.tryEmit(UpdateEvent.RequestInstallPermission)
@@ -144,7 +145,8 @@ class UpdateViewModel @Inject constructor(
     }
 
     /** Later (R.string.update_action_later), Back on the update dialog, or 取消 on the
-     *  install permission dialog: gone until the next launch or the next manual check. */
+     *  install permission dialog. The dialog stays away until the next launch or the next
+     *  manual check. */
     fun dismissDialog() {
         if (_state.value is UpdateUiState.Available) dismissed = true
         pendingDownload = null

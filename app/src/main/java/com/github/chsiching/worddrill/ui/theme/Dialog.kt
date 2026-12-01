@@ -51,7 +51,7 @@ fun WordDrillDialog(
     message: String? = null,
     content: @Composable (ColumnScope.() -> Unit)? = null,
     buttons: @Composable RowScope.() -> Unit,
-    // Off for a dialog that holds input: closing it is then a decision taken on a button.
+    // Off for a dialog that holds input, where closing it is a decision taken on a button.
     dismissOnBackPress: Boolean = true,
 ) {
     // Compose resets the dialog's soft input mode each time this Dialog recomposes, before

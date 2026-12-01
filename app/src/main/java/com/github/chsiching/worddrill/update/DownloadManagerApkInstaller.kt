@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
@@ -84,12 +85,17 @@ class DownloadManagerApkInstaller @Inject constructor(
                 unregisterCompletionReceiver()
                 progressJob?.cancel()
                 val current = callbacks
-                if (current != null && queryStatus(id) == DownloadManager.STATUS_SUCCESSFUL) {
-                    current.onProgress(1f)
-                    current.onInstalling()
-                    scope.launch(Dispatchers.IO) { install(localFileOf(id)) }
-                } else {
-                    current?.onFailed()
+                // The status read and the session run off the main thread; the callbacks only
+                // set state, which is safe from any thread.
+                scope.launch(Dispatchers.IO) {
+                    val apk = localFileOf(id)
+                    if (current != null && apk != null && queryStatus(id) == DownloadManager.STATUS_SUCCESSFUL) {
+                        current.onProgress(1f)
+                        current.onInstalling()
+                        install(apk)
+                    } else {
+                        current?.onFailed()
+                    }
                 }
             }
         }
@@ -105,7 +111,8 @@ class DownloadManagerApkInstaller @Inject constructor(
         )
         progressJob = scope.launch {
             while (isActive) {
-                callbacks?.onProgress(downloadedShare(id))
+                val share = withContext(Dispatchers.IO) { downloadedShare(id) }
+                callbacks?.onProgress(share)
                 delay(PROGRESS_PERIOD_MS)
             }
         }
@@ -125,17 +132,14 @@ class DownloadManagerApkInstaller @Inject constructor(
     /** Writes the downloaded package into an install session and commits it. The system
      *  replaces the app when it succeeds and reports through [UpdateInstallReceiver] when it
      *  needs the user or refuses. */
-    private fun install(apk: File?) {
-        if (apk == null) {
-            InstallResults.events.tryEmit(InstallEvent.Failed)
-            return
-        }
+    private fun install(apk: File) {
+        val installer = context.packageManager.packageInstaller
+        var sessionId = -1
         try {
-            val installer = context.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             params.setAppPackageName(context.packageName)
             params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-            val sessionId = installer.createSession(params)
+            sessionId = installer.createSession(params)
             installer.openSession(sessionId).use { session ->
                 session.openWrite("apk", 0, apk.length()).use { out ->
                     apk.inputStream().use { it.copyTo(out) }
@@ -152,6 +156,8 @@ class DownloadManagerApkInstaller @Inject constructor(
                 session.commit(sender.intentSender)
             }
         } catch (e: Exception) {
+            // A session left open would hold its staged bytes until the device restarts.
+            if (sessionId != -1) runCatching { installer.abandonSession(sessionId) }
             InstallResults.events.tryEmit(InstallEvent.Failed)
         }
     }

@@ -1,9 +1,7 @@
 package com.github.chsiching.worddrill.ui.theme
 
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.click
-import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -11,7 +9,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
@@ -33,7 +30,7 @@ class WordDrillDialogTest {
         dismissed = 0
         composeRule.setContent {
             WordDrillTheme {
-                // The way a screen hosts a dialog: gone from the composition once dismissed.
+                // The way a screen hosts a dialog. It leaves the composition once dismissed.
                 var shown by remember { mutableStateOf(true) }
                 if (shown) {
                     WordDrillDialog(
@@ -57,21 +54,23 @@ class WordDrillDialogTest {
         composeRule.waitForIdle()
     }
 
-    private fun tapOutside() {
-        // The dialog window fills the screen; its corner lies outside the sheet.
-        composeRule.onNode(isDialog()).performTouchInput { click(Offset(2f, 2f)) }
-        composeRule.waitForIdle()
-    }
-
     private fun pressBack() {
         Espresso.pressBack()
         composeRule.waitForIdle()
     }
 
+    /** The dialog window leaves with an animation, so the tree needs a moment without it. */
+    private fun awaitGone() {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText("删除词书").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithText("删除词书").assertDoesNotExist()
+    }
+
     @Test
     fun tapOutside_doesNotDismiss() {
         setContent()
-        tapOutside()
+        composeRule.tapOutsideTheDialog()
         assertThat(dismissed).isEqualTo(0)
         composeRule.onNodeWithText("删除词书").assertIsDisplayed()
     }
@@ -81,7 +80,7 @@ class WordDrillDialogTest {
         setContent()
         pressBack()
         assertThat(dismissed).isEqualTo(1)
-        composeRule.onNodeWithText("删除词书").assertDoesNotExist()
+        awaitGone()
     }
 
     @Test

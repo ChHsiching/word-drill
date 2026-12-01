@@ -26,11 +26,14 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val page = intent.getParcelableExtra<Intent>(EXTRA_INTENT) ?: return
                 val appContext = context.applicationContext
-                InstallResults.events.tryEmit(
-                    InstallEvent.NeedsUser {
-                        appContext.startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    },
-                )
+                val open = { appContext.startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                // The flow drops an event nobody collects, for example when the system delivered
+                // this broadcast into a fresh process. Then the page opens from here.
+                if (InstallResults.events.subscriptionCount.value == 0) {
+                    open()
+                } else {
+                    InstallResults.events.tryEmit(InstallEvent.NeedsUser(open))
+                }
             }
 
             PackageInstaller.STATUS_SUCCESS -> Unit
@@ -42,7 +45,8 @@ class UpdateInstallReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION = "com.github.chsiching.worddrill.UPDATE_INSTALL_RESULT"
 
-        /** `PackageInstaller.EXTRA_INTENT`, which the SDK does not expose: the page the user has to see. */
+        /** `PackageInstaller.EXTRA_INTENT`, which the SDK does not expose. It carries the page the
+         *  user has to see. */
         private const val EXTRA_INTENT = "android.content.pm.extra.INTENT"
     }
 }

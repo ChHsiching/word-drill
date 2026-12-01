@@ -45,8 +45,7 @@ import com.github.chsiching.worddrill.data.settings.PhoneticPreference
 import com.github.chsiching.worddrill.data.settings.SettingsRepository
 import com.github.chsiching.worddrill.data.settings.ThemeMode
 import com.github.chsiching.worddrill.ui.theme.WordDrillTheme
-import com.github.chsiching.worddrill.update.ApkInstaller
-import com.github.chsiching.worddrill.update.InstallEvent
+import com.github.chsiching.worddrill.update.FakeApkInstaller
 import com.github.chsiching.worddrill.update.ReleaseInfo
 import com.github.chsiching.worddrill.update.UpdateCheckCache
 import com.github.chsiching.worddrill.update.UpdateChecker
@@ -55,8 +54,6 @@ import com.github.chsiching.worddrill.update.UpdateViewModel
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
@@ -158,23 +155,10 @@ class MeScreenTest {
         }
     }
 
-    private class FakeUpdateInstaller : ApkInstaller {
-        override fun canInstallApk() = true
-        override val installEvents: SharedFlow<InstallEvent> = MutableSharedFlow()
-        override fun downloadAndInstall(
-            apkUrl: String,
-            version: String,
-            onProgress: (Float?) -> Unit,
-            onInstalling: () -> Unit,
-            onFailed: () -> Unit,
-        ) = Unit
-        override fun cancelDownload() = Unit
-    }
-
     private fun updateVm(
         checker: FakeUpdateChecker = FakeUpdateChecker(UpdateCheckResult.UpToDate),
         cache: UpdateCheckCache = UpdateCheckCache(),
-    ): UpdateViewModel = UpdateViewModel(checker, FakeUpdateInstaller(), cache)
+    ): UpdateViewModel = UpdateViewModel(checker, FakeApkInstaller(), cache)
         .also { viewModels.add(it) }
 
     private suspend fun stableState(viewModel: MeViewModel): MeStatsUiState =
