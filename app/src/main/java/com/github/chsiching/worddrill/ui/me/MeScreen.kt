@@ -828,6 +828,7 @@ private fun DataSection(
         var nicknameInput by remember { mutableStateOf("") }
         WordDrillDialog(
             onDismissRequest = { showExportDialog = false },
+            dismissOnBackPress = false,
             title = stringResource(R.string.me_export_title),
             content = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

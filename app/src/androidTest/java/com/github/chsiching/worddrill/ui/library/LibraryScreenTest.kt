@@ -1,16 +1,23 @@
 package com.github.chsiching.worddrill.ui.library
 
 import androidx.compose.material3.Surface
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.chsiching.worddrill.data.local.WordDrillDatabase
 import com.github.chsiching.worddrill.data.local.entity.Book
@@ -149,6 +156,39 @@ class LibraryScreenTest {
         composeRule.waitForIdle()
         composeRule.onNode(hasText("qwertyuiopa")).assertIsDisplayed()
         composeRule.onNodeWithText("取消").performClick()
+    }
+
+    @Test
+    fun createDialog_tapOutsideAndBackKeepItOpen_cancelClosesIt() {
+        setContent()
+        composeRule.onNodeWithText("新建词书").performClick()
+        composeRule.onNode(hasText("词书名称")).performTextInput("outside")
+        composeRule.onNode(isDialog()).performTouchInput { click(Offset(2f, 2f)) }
+        composeRule.waitForIdle()
+        Espresso.pressBack()
+        composeRule.waitForIdle()
+
+        // The dialog's title next to the button that opened it.
+        composeRule.onAllNodesWithText("新建词书").assertCountEquals(2)
+        composeRule.onNodeWithText("outside").assertIsDisplayed()
+
+        composeRule.onNodeWithText("取消").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("新建词书").assertCountEquals(1)
+    }
+
+    @Test
+    fun deleteDialog_tapOutsideKeepsItOpen_backClosesIt() {
+        setContent()
+        composeRule.onNodeWithText("删除").performClick()
+        composeRule.onNode(isDialog()).performTouchInput { click(Offset(2f, 2f)) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("删除词书").assertIsDisplayed()
+
+        Espresso.pressBack()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("删除词书").assertDoesNotExist()
+        composeRule.onNodeWithText("我的生词本", substring = false).assertIsDisplayed()
     }
 
     @Test

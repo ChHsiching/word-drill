@@ -311,6 +311,7 @@ private fun BookNameDialog(
 ) {
     WordDrillDialog(
         onDismissRequest = onDismiss,
+        dismissOnBackPress = false,
         title = title,
         content = {
             DialogTextField(
@@ -358,6 +359,7 @@ private fun ImportBookDialog(
 
     WordDrillDialog(
         onDismissRequest = { if (!state.working) onDismiss() },
+        dismissOnBackPress = false,
         title = stringResource(R.string.library_import_title),
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
