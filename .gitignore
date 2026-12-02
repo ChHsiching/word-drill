@@ -53,3 +53,4 @@ designs/
 __pycache__/
 *.pyc
 .zcode-tmp/
+.playwright-mcp/
