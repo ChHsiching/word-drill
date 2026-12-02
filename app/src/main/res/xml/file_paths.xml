@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- DownloadManager writes update APKs via setDestinationInExternalFilesDir(DIRECTORY_DOWNLOADS),
-     i.e. Android/data/<pkg>/files/Download; external-files-path maps exactly that root. -->
+<!-- On Android 8 to 11 the installer hands the downloaded APK to the system with a view
+     intent; DownloadManager writes it into Android/data/<pkg>/files/Download, which
+     external-files-path maps. Android 12 and later need no installer page, so the session
+     reads the file itself and this list stays unused there. -->
 <paths>
     <external-files-path name="updates" path="Download/" />
 </paths>

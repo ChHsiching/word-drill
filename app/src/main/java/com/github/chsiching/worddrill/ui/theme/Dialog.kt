@@ -51,6 +51,8 @@ fun WordDrillDialog(
     message: String? = null,
     content: @Composable (ColumnScope.() -> Unit)? = null,
     buttons: @Composable RowScope.() -> Unit,
+    // Off for a dialog that holds input, where closing it is a decision taken on a button.
+    dismissOnBackPress: Boolean = true,
 ) {
     // Compose resets the dialog's soft input mode each time this Dialog recomposes, before
     // its content recomposes, so the content below re-applies the resize mode. The stable
@@ -62,6 +64,9 @@ fun WordDrillDialog(
             // The platform default width does not match the design; widthIn below caps it.
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = true,
+            // A tap outside is no decision, so it never closes the dialog.
+            dismissOnClickOutside = false,
+            dismissOnBackPress = dismissOnBackPress,
         ),
     ) {
         val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window

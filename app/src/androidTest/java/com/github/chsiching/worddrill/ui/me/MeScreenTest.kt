@@ -45,7 +45,7 @@ import com.github.chsiching.worddrill.data.settings.PhoneticPreference
 import com.github.chsiching.worddrill.data.settings.SettingsRepository
 import com.github.chsiching.worddrill.data.settings.ThemeMode
 import com.github.chsiching.worddrill.ui.theme.WordDrillTheme
-import com.github.chsiching.worddrill.update.ApkInstaller
+import com.github.chsiching.worddrill.update.FakeApkInstaller
 import com.github.chsiching.worddrill.update.ReleaseInfo
 import com.github.chsiching.worddrill.update.UpdateCheckCache
 import com.github.chsiching.worddrill.update.UpdateChecker
@@ -155,15 +155,10 @@ class MeScreenTest {
         }
     }
 
-    private class FakeUpdateInstaller : ApkInstaller {
-        override fun canInstallApk() = true
-        override fun downloadAndInstall(apkUrl: String, version: String, onFailed: () -> Unit) = Unit
-    }
-
     private fun updateVm(
         checker: FakeUpdateChecker = FakeUpdateChecker(UpdateCheckResult.UpToDate),
         cache: UpdateCheckCache = UpdateCheckCache(),
-    ): UpdateViewModel = UpdateViewModel(checker, FakeUpdateInstaller(), cache)
+    ): UpdateViewModel = UpdateViewModel(checker, FakeApkInstaller(), cache)
         .also { viewModels.add(it) }
 
     private suspend fun stableState(viewModel: MeViewModel): MeStatsUiState =
@@ -433,7 +428,7 @@ class MeScreenTest {
         composeRule.onNodeWithText("关于", substring = false).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("关于 WordDrill").assertIsDisplayed()
-        composeRule.onNodeWithText("版本 0.3.1").assertIsDisplayed()
+        composeRule.onNodeWithText("版本 0.3.2").assertIsDisplayed()
     }
 
     @Test

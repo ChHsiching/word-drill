@@ -191,8 +191,24 @@
     <string name="update_error_dns">网络不可用，请检查网络连接</string>
     <string name="update_error_interrupted">连接被中断，可能是网络限制</string>
     <string name="update_error_generic">无法连接 GitHub</string>
-    <string name="update_download_failed">下载失败</string>
+    <string name="update_download_failed">下载失败，可重新检查更新</string>
+    <string name="update_install_failed">安装失败，可重新检查更新</string>
     <string name="update_notification_title">WordDrill %1$s</string>
     <string name="update_notice_dismiss">关闭</string>
     <string name="update_up_to_date">已是最新版本</string>
+    <string name="update_permission_title">需要允许安装应用</string>
+    <string name="update_permission_fact_reason_label">原因</string>
+    <string name="update_permission_fact_reason_line">系统的安全要求</string>
+    <string name="update_permission_fact_once_label">次数</string>
+    <string name="update_permission_fact_once_line">只需允许一次</string>
+    <string name="update_permission_fact_after_label">之后</string>
+    <string name="update_permission_fact_after_line1">打开开关后返回</string>
+    <string name="update_permission_fact_after_line2">更新自动继续</string>
+    <string name="update_permission_go">去设置</string>
+    <string name="update_progress_title">正在更新</string>
+    <string name="update_progress_downloading">正在下载 %1$d%%</string>
+    <string name="update_progress_downloading_unknown">正在下载</string>
+    <string name="update_progress_installing">正在安装</string>
+    <string name="update_progress_installing_fact_label">安装后</string>
+    <string name="update_progress_installing_fact_line">应用会关闭，重新打开就是新版本</string>
 </resources>

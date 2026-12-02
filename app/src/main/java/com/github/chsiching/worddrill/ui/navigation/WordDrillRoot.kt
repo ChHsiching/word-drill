@@ -1,6 +1,7 @@
 package com.github.chsiching.worddrill.ui.navigation
 
 import android.os.Build
+
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -264,7 +265,8 @@ private fun PillNav(
     val selectedIndex = selectedTabIndexForRoute(currentRoute)
     val indicatorColor = MaterialTheme.colorScheme.onSurface
     val surface = MaterialTheme.colorScheme.surface
-    // The frosted glass needs RenderEffect; older systems keep the translucent pill.
+    // The frosted glass needs RenderEffect, which Android 12 introduced; older systems keep
+    // the translucent pill of the pre-0.4.0 design.
     val frosted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     var pillBounds by remember { mutableStateOf(Rect.Zero) }
     val blurPx = with(LocalDensity.current) { PillBlur.toPx() }
@@ -290,15 +292,15 @@ private fun PillNav(
     ) {
         Box {
             if (frosted) {
-            FrostedBackdrop(
-                pageLayer = pageLayer,
-                origin = pillBounds.topLeft,
-                size = IntSize(pillBounds.width.roundToInt(), pillBounds.height.roundToInt()),
-                blurPx = blurPx,
-                pageColor = MaterialTheme.colorScheme.background,
-                tint = surface.copy(alpha = PILL_TINT_ALPHA),
-                modifier = Modifier.matchParentSize(),
-            )
+                FrostedBackdrop(
+                    pageLayer = pageLayer,
+                    origin = pillBounds.topLeft,
+                    size = IntSize(pillBounds.width.roundToInt(), pillBounds.height.roundToInt()),
+                    blurPx = blurPx,
+                    pageColor = MaterialTheme.colorScheme.background,
+                    tint = surface.copy(alpha = PILL_TINT_ALPHA),
+                    modifier = Modifier.matchParentSize(),
+                )
             }
             Row(
             modifier = Modifier

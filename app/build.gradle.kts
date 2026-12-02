@@ -50,10 +50,18 @@ android {
         applicationId = "com.github.chsiching.worddrill"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "0.3.1"
+        versionCode = 18
+        versionName = "0.3.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    packaging {
+        dex {
+            // From an Android 12 floor the build tools store the dex files uncompressed, and
+            // the package a user downloads doubles (69 MB against 30 MB). Keep them compressed.
+            useLegacyPackaging = true
+        }
     }
 
     if (releaseSigning[0] != null) {

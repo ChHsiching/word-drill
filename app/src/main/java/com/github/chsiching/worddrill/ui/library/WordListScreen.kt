@@ -395,6 +395,7 @@ private fun AddWordDialog(
 
     WordDrillDialog(
         onDismissRequest = onDismiss,
+        dismissOnBackPress = false,
         title = stringResource(R.string.word_list_add),
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -496,6 +497,7 @@ private fun EditSenseDialog(
     val meaningBlank = invalid && state.meaning.isBlank()
     WordDrillDialog(
         onDismissRequest = onDismiss,
+        dismissOnBackPress = false,
         title = stringResource(R.string.word_list_edit),
         message = state.wordText,
         content = {
