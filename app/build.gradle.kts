@@ -48,7 +48,7 @@ android {
 
     defaultConfig {
         applicationId = "com.github.chsiching.worddrill"
-        minSdk = 31
+        minSdk = 26
         targetSdk = 36
         versionCode = 19
         versionName = "0.4.0"

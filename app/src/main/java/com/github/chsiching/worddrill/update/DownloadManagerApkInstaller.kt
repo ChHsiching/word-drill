@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -131,14 +132,18 @@ class DownloadManagerApkInstaller @Inject constructor(
 
     /** Writes the downloaded package into an install session and commits it. The system
      *  replaces the app when it succeeds and reports through [UpdateInstallReceiver] when it
-     *  needs the user or refuses. */
+     *  needs the user or refuses. Android 12 and later carry the session out without asking,
+     *  because this app updates itself and holds the install permission. Older versions ask
+     *  the user through the session's confirmation, which the receiver opens. */
     private fun install(apk: File) {
         val installer = context.packageManager.packageInstaller
         var sessionId = -1
         try {
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             params.setAppPackageName(context.packageName)
-            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
             sessionId = installer.createSession(params)
             installer.openSession(sessionId).use { session ->
                 session.openWrite("apk", 0, apk.length()).use { out ->
@@ -147,11 +152,15 @@ class DownloadManagerApkInstaller @Inject constructor(
                 }
                 val result = Intent(context, UpdateInstallReceiver::class.java)
                     .setAction(UpdateInstallReceiver.ACTION)
+                // Before Android 12 a PendingIntent is mutable without the flag, and the flag
+                // bit does not exist there: passing it throws.
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
                 val sender = PendingIntent.getBroadcast(
                     context,
                     sessionId,
                     result,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                    flags,
                 )
                 session.commit(sender.intentSender)
             }

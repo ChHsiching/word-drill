@@ -141,7 +141,7 @@ body {
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
     下载 APK
   </a>
-  <div class="download-meta" id="download-meta">v0.4.0 · Android 12+ · ~28 MB</div>
+  <div class="download-meta" id="download-meta">v0.4.0 · Android 8.0+ · ~28 MB</div>
 </div>
 
 <div class="hero-phones reveal">
@@ -222,7 +222,7 @@ fetch('https://api.github.com/repos/ChHsiching/word-drill/releases/latest')
     const apk = release.assets.find(a => a.name.endsWith('.apk'));
     const sizeMB = apk ? (apk.size / 1048576).toFixed(0) : '~34';
     document.getElementById('download-btn').href = apk ? apk.browser_download_url : release.html_url;
-    document.getElementById('download-meta').textContent = `${release.tag_name} · Android 12+ · ~${sizeMB} MB`;
+    document.getElementById('download-meta').textContent = `${release.tag_name} · Android 8.0+ · ~${sizeMB} MB`;
   }).catch(() => {});
 
 const observer = new IntersectionObserver((entries) => {
