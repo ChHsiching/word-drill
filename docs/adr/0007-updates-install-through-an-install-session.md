@@ -17,7 +17,7 @@ Android 12 added `PackageInstaller.SessionParams.setRequireUserAction(USER_ACTIO
 - The app explains the install permission in a dialog before it opens the system's page for the first time.
 - The download stays with the system's DownloadManager. The app shows its progress in the update dialog until the system's page opens or the app closes.
 - The app no longer declares a file provider. The session reads the downloaded file directly.
-- The lowest supported Android version is 8.0 (API 26), the floor the update permission itself sets. The install without a confirmation exists only from Android 12; older versions ask through the session's confirmation, which the receiver opens. The owner chose compatibility: a floor at Android 12 would shut out a share of devices that is still worth serving, and the cost is three version guards.
+- The lowest supported Android version is 8.0 (API 26), the floor the update permission itself sets. The install without a confirmation exists only from Android 12; older versions ask through the session's confirmation, which the receiver opens. The owner chose compatibility: Google's own distribution data put Android 11 and older at 22.2 percent of active Play devices (October 2026 snapshot), a share too large to shut out of every feature, and the cost is three version guards. Research notes in .scratch/research-android-version-share-and-hot-update.md.
 - The build keeps the dex files compressed. From that floor the build tools store them uncompressed, and the package a user downloads doubles.
 
 ## Consequences
