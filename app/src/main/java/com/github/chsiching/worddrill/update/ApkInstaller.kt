@@ -9,6 +9,10 @@ sealed interface InstallEvent {
 
     /** The system refused the package. */
     data object Failed : InstallEvent
+
+    /** Android 8 to 11: the system's installer page opened. The dialog closes; the page owns
+     *  the outcome. */
+    data object SystemPageOpened : InstallEvent
 }
 
 /**

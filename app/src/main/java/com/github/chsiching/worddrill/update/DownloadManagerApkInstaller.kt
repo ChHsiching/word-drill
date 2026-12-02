@@ -93,7 +93,10 @@ class DownloadManagerApkInstaller @Inject constructor(
                     if (current != null && apk != null && queryStatus(id) == DownloadManager.STATUS_SUCCESSFUL) {
                         current.onProgress(1f)
                         current.onInstalling()
-                        install(apk)
+                        // Android 12 and later install the session without asking; older
+                        // versions get the system's own installer page.
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) installSession(apk)
+                        else openInstallerPage(apk)
                     } else {
                         current?.onFailed()
                     }
@@ -132,10 +135,9 @@ class DownloadManagerApkInstaller @Inject constructor(
 
     /** Writes the downloaded package into an install session and commits it. The system
      *  replaces the app when it succeeds and reports through [UpdateInstallReceiver] when it
-     *  needs the user or refuses. Android 12 and later carry the session out without asking,
-     *  because this app updates itself and holds the install permission. Older versions ask
-     *  the user through the session's confirmation, which the receiver opens. */
-    private fun install(apk: File) {
+     *  refuses. Android 12 and later carry the session out without asking, because this app
+     *  updates itself and holds the install permission. */
+    private fun installSession(apk: File) {
         val installer = context.packageManager.packageInstaller
         var sessionId = -1
         try {
@@ -165,8 +167,31 @@ class DownloadManagerApkInstaller @Inject constructor(
                 session.commit(sender.intentSender)
             }
         } catch (e: Exception) {
+            android.util.Log.e("WordDrillUpdate", "install session failed", e)
             // A session left open would hold its staged bytes until the device restarts.
             if (sessionId != -1) runCatching { installer.abandonSession(sessionId) }
+            InstallResults.events.tryEmit(InstallEvent.Failed)
+        }
+    }
+
+    /** The Android 8 to 11 install path: the system's own installer page, opened on the
+     *  downloaded file. This is the standard mechanism before the install session could skip
+     *  the confirmation, and the page's Update button replaces the app. */
+    private fun openInstallerPage(apk: File) {
+        try {
+            val contentUri = androidx.core.content.FileProvider.getUriForFile(
+                context, FILE_PROVIDER_AUTHORITY, apk,
+            )
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(contentUri, APK_MIME)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    // Broadcast context: the install page must not need our task stack.
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            InstallResults.events.tryEmit(InstallEvent.SystemPageOpened)
+        } catch (e: Exception) {
+            android.util.Log.e("WordDrillUpdate", "opening the installer page failed", e)
             InstallResults.events.tryEmit(InstallEvent.Failed)
         }
     }
@@ -217,6 +242,9 @@ class DownloadManagerApkInstaller @Inject constructor(
 
     companion object {
         private const val APK_MIME = "application/vnd.android.package-archive"
+
+        /** The authority the manifest declares for the installer's file provider, used below Android 12. */
+        private const val FILE_PROVIDER_AUTHORITY = "com.github.chsiching.worddrill.fileprovider"
         private const val PROGRESS_PERIOD_MS = 500L
 
         /** Intent for the unknown-app-sources settings page of this app. */

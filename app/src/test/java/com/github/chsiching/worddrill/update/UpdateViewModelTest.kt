@@ -297,6 +297,19 @@ class UpdateViewModelTest {
     }
 
     @Test
+    fun systemPageOpened_closesTheDialog() = runTest {
+        val installer = FakeInstaller(canInstall = true)
+        val vm = viewModelWithUpdate(installer)
+        vm.updateNow()
+        advanceUntilIdle()
+        installer.installingCallback!!.invoke()
+        installer.systemReports(InstallEvent.SystemPageOpened)
+        advanceUntilIdle()
+
+        assertThat(vm.state.value).isEqualTo(UpdateUiState.Idle)
+    }
+
+    @Test
     fun installFailure_showsTheInstallFailureNotice() = runTest {
         val installer = FakeInstaller(canInstall = true)
         val vm = viewModelWithUpdate(installer)

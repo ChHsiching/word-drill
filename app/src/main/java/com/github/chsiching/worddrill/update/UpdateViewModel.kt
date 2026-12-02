@@ -75,6 +75,8 @@ class UpdateViewModel @Inject constructor(
                         if (_state.value is UpdateUiState.Downloading || _state.value is UpdateUiState.Installing) {
                             _state.value = UpdateUiState.Notice(R.string.update_install_failed)
                         }
+
+                    InstallEvent.SystemPageOpened -> _state.value = UpdateUiState.Idle
                 }
             }
         }
