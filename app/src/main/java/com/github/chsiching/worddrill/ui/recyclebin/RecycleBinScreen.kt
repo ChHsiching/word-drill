@@ -86,7 +86,9 @@ fun RecycleBinScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                // Same bottom inset as the word list so the floating capsule nav
+                // cannot cover the last entries when scrolled to the end.
+                contentPadding = PaddingValues(start = 24.dp, top = 8.dp, end = 24.dp, bottom = 120.dp),
             ) {
                 if (books.isNotEmpty()) {
                     item {
@@ -272,7 +274,10 @@ private fun PurgeConfirmDialog(
 @Composable
 private fun EmptyState(text: String) {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        // Same bottom inset as the word list's empty state: the floating capsule nav.
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = 120.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
