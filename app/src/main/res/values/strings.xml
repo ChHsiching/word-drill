@@ -205,10 +205,8 @@
     <string name="update_permission_fact_after_line1">打开开关后返回</string>
     <string name="update_permission_fact_after_line2">更新自动继续</string>
     <string name="update_permission_go">去设置</string>
-    <string name="update_progress_title">正在更新</string>
-    <string name="update_progress_downloading">正在下载 %1$d%%</string>
-    <string name="update_progress_downloading_unknown">正在下载</string>
+    <string name="update_progress_downloading_title">正在下载</string>
+    <string name="update_progress_share">%1$d%%</string>
     <string name="update_progress_installing">正在安装</string>
-    <string name="update_progress_installing_fact_label">安装后</string>
-    <string name="update_progress_installing_fact_line">应用会关闭，重新打开就是新版本</string>
+    <string name="update_progress_installing_line">应用会关闭，重新打开就是新版本</string>
 </resources>
