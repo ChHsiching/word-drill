@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.util.Log
 import kotlinx.coroutines.flow.MutableSharedFlow
 
 /**
@@ -22,11 +23,28 @@ object InstallResults {
 class UpdateInstallReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val page = intent.getParcelableExtra<Intent>(EXTRA_INTENT) ?: return
+                // Intent.EXTRA_INTENT carries the page the user has to see. Any other key
+                // reads null and the update waits at 正在安装 for ever (ADR 0007).
+                val page = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                if (page == null) {
+                    Log.w(TAG, "the system asked for the user but sent no page")
+                    InstallResults.events.tryEmit(InstallEvent.Failed)
+                    return
+                }
                 val appContext = context.applicationContext
-                val open = { appContext.startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                val open: () -> Unit = {
+                    try {
+                        appContext.startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (e: Exception) {
+                        // An OEM installer without the confirmation page (MIUI before 12.5 had
+                        // none) leaves the update failed rather than crashing here.
+                        Log.w(TAG, "the install confirmation page did not open", e)
+                        InstallResults.events.tryEmit(InstallEvent.Failed)
+                    }
+                }
                 // The flow drops an event nobody collects, for example when the system delivered
                 // this broadcast into a fresh process. Then the page opens from here.
                 if (InstallResults.events.subscriptionCount.value == 0) {
@@ -38,15 +56,22 @@ class UpdateInstallReceiver : BroadcastReceiver() {
 
             PackageInstaller.STATUS_SUCCESS -> Unit
 
-            else -> InstallResults.events.tryEmit(InstallEvent.Failed)
+            else -> {
+                // The status message says why, for example HyperOS's
+                // INSTALL_FAILED_ABORTED: Permission denied.
+                Log.w(
+                    TAG,
+                    "install failed: status=$status message=" +
+                        intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE),
+                )
+                InstallResults.events.tryEmit(InstallEvent.Failed)
+            }
         }
     }
 
     companion object {
-        const val ACTION = "com.github.chsiching.worddrill.UPDATE_INSTALL_RESULT"
+        private const val TAG = "WordDrillUpdate"
 
-        /** `PackageInstaller.EXTRA_INTENT`, which the SDK does not expose. It carries the page the
-         *  user has to see. */
-        private const val EXTRA_INTENT = "android.content.pm.extra.INTENT"
+        const val ACTION = "com.github.chsiching.worddrill.UPDATE_INSTALL_RESULT"
     }
 }

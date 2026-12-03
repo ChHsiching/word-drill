@@ -8,9 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -234,14 +232,14 @@ private fun InstallPermissionDialog(onGoToSettings: () -> Unit, onCancel: () -> 
     )
 }
 
-/** The download on its way, with its share and a way out. */
+/** The download on its way. The title names the phase, the line its share, the bar its
+ *  progress; 取消 leaves, and a tap outside or Back changes nothing. */
 @Composable
 private fun DownloadDialog(percent: Int?, onCancel: () -> Unit) {
-    UpdateProgressDialog(
-        message = stringResource(
-            if (percent != null) R.string.update_progress_downloading else R.string.update_progress_downloading_unknown,
-            *(if (percent != null) arrayOf(percent) else emptyArray()),
-        ),
+    WordDrillDialog(
+        onDismissRequest = {},
+        title = stringResource(R.string.update_progress_downloading_title),
+        message = percent?.let { stringResource(R.string.update_progress_share, it) },
         content = { UpdateProgressTrack(percent) },
         buttons = {
             DialogButton(
@@ -250,6 +248,7 @@ private fun DownloadDialog(percent: Int?, onCancel: () -> Unit) {
                 style = DialogButtonStyle.Cancel,
             )
         },
+        dismissOnBackPress = false,
     )
 }
 
@@ -257,30 +256,11 @@ private fun DownloadDialog(percent: Int?, onCancel: () -> Unit) {
  *  has finished, so the dialog has no button and no way to close it. */
 @Composable
 private fun InstallingDialog() {
-    UpdateProgressDialog(message = stringResource(R.string.update_progress_installing)) {
-        DialogFacts {
-            DialogFact(
-                label = stringResource(R.string.update_progress_installing_fact_label),
-                lines = listOf(stringResource(R.string.update_progress_installing_fact_line)),
-            )
-        }
-    }
-}
-
-/** The dialog of an update on its way: one title, one line of status, the content and the
- *  buttons the phase needs. It never closes on its own. */
-@Composable
-private fun UpdateProgressDialog(
-    message: String,
-    buttons: @Composable RowScope.() -> Unit = {},
-    content: @Composable ColumnScope.() -> Unit,
-) {
     WordDrillDialog(
         onDismissRequest = {},
-        title = stringResource(R.string.update_progress_title),
-        message = message,
-        content = content,
-        buttons = buttons,
+        title = stringResource(R.string.update_progress_installing),
+        message = stringResource(R.string.update_progress_installing_line),
+        buttons = {},
         dismissOnBackPress = false,
     )
 }

@@ -138,7 +138,6 @@ class UpdateFlowTest {
 
         assertThat(installer.downloads).containsExactly(release.apkUrl to release.version)
         awaitGone("发现新版本", substring = false)
-        awaitShown("正在更新", substring = false)
         awaitShown("正在下载", substring = false)
         awaitShown("取消", substring = false)
     }
@@ -152,7 +151,7 @@ class UpdateFlowTest {
         awaitShown("正在下载", substring = false)
 
         composeRule.runOnIdle { installer.onProgress!!.invoke(0.45f) }
-        awaitShown("正在下载 45%", substring = false)
+        awaitShown("45%", substring = false)
 
         composeRule.runOnIdle { installer.onInstalling!!.invoke() }
         awaitShown("正在安装", substring = false)
@@ -166,12 +165,12 @@ class UpdateFlowTest {
         setContentWith(UpdateCheckResult.UpdateAvailable(release), installer)
         awaitShown("立即更新", substring = false)
         composeRule.onNodeWithText("立即更新").performClick()
-        awaitShown("正在更新", substring = false)
+        awaitShown("正在下载", substring = false)
 
         Espresso.pressBack()
         composeRule.waitForIdle()
 
-        awaitShown("正在更新", substring = false)
+        awaitShown("正在下载", substring = false)
     }
 
     @Test
@@ -185,7 +184,7 @@ class UpdateFlowTest {
         composeRule.onNodeWithText("取消").performClick()
 
         assertThat(installer.cancelled).isEqualTo(1)
-        awaitGone("正在更新", substring = false)
+        awaitGone("正在下载", substring = false)
         awaitShown("发现新版本", substring = false)
     }
 
@@ -201,7 +200,7 @@ class UpdateFlowTest {
         composeRule.runOnIdle { installer.systemReports(InstallEvent.NeedsUser { opened++ }) }
 
         composeRule.waitUntil(timeoutMillis = 10_000) { opened == 1 }
-        awaitGone("正在更新", substring = false)
+        awaitGone("正在下载", substring = false)
     }
 
     @Test
@@ -217,7 +216,7 @@ class UpdateFlowTest {
         composeRule.runOnIdle { installer.systemReports(InstallEvent.Failed) }
 
         awaitShown("安装失败，可重新检查更新", substring = false)
-        awaitGone("正在更新", substring = false)
+        awaitGone("正在安装", substring = false)
     }
 
     @Test
@@ -271,7 +270,7 @@ class UpdateFlowTest {
 
         assertThat(installer.downloads).containsExactly(release.apkUrl to release.version)
         awaitGone("需要允许安装应用", substring = false)
-        awaitShown("正在更新", substring = false)
+        awaitShown("正在下载", substring = false)
     }
 
     @Test

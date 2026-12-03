@@ -31,9 +31,9 @@ import javax.inject.Singleton
  * Real [ApkInstaller]. The DownloadManager fetches the APK into the app's external files dir,
  * where no storage permission is needed, and reports progress in its notification. While it
  * runs, the downloaded share is polled for the update dialog. When the download has finished,
- * the APK is written into a PackageInstaller session and committed without asking the user,
- * which the system honours for an app that updates itself with the install permission
- * (ADR 0007).
+ * the APK is written into a PackageInstaller session and committed, which the system honours
+ * without asking for an app that updates itself with the install permission, except on
+ * HyperOS, which asks first (ADR 0007).
  */
 @Singleton
 class DownloadManagerApkInstaller @Inject constructor(
@@ -143,7 +143,7 @@ class DownloadManagerApkInstaller @Inject constructor(
         try {
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             params.setAppPackageName(context.packageName)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (installsWithoutAsking(Build.MANUFACTURER, Build.VERSION.SDK_INT)) {
                 params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
             sessionId = installer.createSession(params)
@@ -255,3 +255,12 @@ class DownloadManagerApkInstaller @Inject constructor(
             )
     }
 }
+
+/**
+ * Whether the system carries the install out without asking the user. HyperOS fails a session
+ * committed that way by an installer it has not allowlisted, with INSTALL_FAILED_ABORTED from
+ * PKMSImpl.assertCallerAndPackage, so there the system asks first (ADR 0007, amendment of
+ * 2026-12-03).
+ */
+internal fun installsWithoutAsking(manufacturer: String, sdkInt: Int): Boolean =
+    sdkInt >= Build.VERSION_CODES.S && !manufacturer.equals("Xiaomi", ignoreCase = true)
