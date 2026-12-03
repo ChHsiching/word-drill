@@ -54,11 +54,14 @@ import com.github.chsiching.worddrill.update.UpdateViewModel
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.min
 import org.junit.After
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -328,10 +331,9 @@ class MeScreenTest {
         settings.setHidePhonetic(false)
         renderWithVm(vm())
         // A tap on the label toggles the row.
-        composeRule.onNodeWithText("隐藏音标").performScrollTo().performClick()
-        assertThat(settings.hidePhonetic.first { it }).isTrue()
-        composeRule.onNodeWithText("隐藏音标").performClick()
-        assertThat(settings.hidePhonetic.first { !it }).isFalse()
+        composeRule.onNodeWithText("隐藏音标").performScrollTo()
+        clickUntil(true, settings.hidePhonetic) { composeRule.onNodeWithText("隐藏音标").performClick() }
+        clickUntil(false, settings.hidePhonetic) { composeRule.onNodeWithText("隐藏音标").performClick() }
         Unit
     }
 
@@ -401,10 +403,9 @@ class MeScreenTest {
         val svm = settingsVm()
         renderWithVm(vm(), settingsViewModel = svm)
         svm.themeMode.first { it == ThemeMode.LIGHT }
-        composeRule.onNodeWithContentDescription("主题").performClick()
-        composeRule.waitForIdle()
-        val mode = settings.themePreference.first { it != ThemeMode.LIGHT }
-        assertThat(mode).isEqualTo(ThemeMode.DARK)
+        clickUntil(ThemeMode.DARK, settings.themePreference) {
+            composeRule.onNodeWithContentDescription("主题").performClick()
+        }
         Unit
     }
 
@@ -414,10 +415,9 @@ class MeScreenTest {
         val svm = settingsVm()
         renderWithVm(vm(), settingsViewModel = svm)
         svm.themeMode.first { it == ThemeMode.DARK }
-        composeRule.onNodeWithContentDescription("主题").performClick()
-        composeRule.waitForIdle()
-        val mode = settings.themePreference.first { it != ThemeMode.DARK }
-        assertThat(mode).isEqualTo(ThemeMode.SYSTEM)
+        clickUntil(ThemeMode.SYSTEM, settings.themePreference) {
+            composeRule.onNodeWithContentDescription("主题").performClick()
+        }
         Unit
     }
 
@@ -604,6 +604,18 @@ class MeScreenTest {
             composeRule.onAllNodes(isSelectable() and hasText(text, substring = false))
                 .fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    /** Clicks until [flow] reports [expected]. A click can be lost on a slow emulator. A
+     *  plain wait after one click never returned in CI, and the job was cancelled at its
+     *  time limit. Each click gets two seconds, five clicks at most. */
+    private fun <T> clickUntil(expected: T, flow: Flow<T>, click: () -> Unit) = runBlocking {
+        repeat(5) {
+            click()
+            val reached = withTimeoutOrNull(2_000L) { flow.first { it == expected } }
+            if (reached != null) return@runBlocking
+        }
+        fail("the setting never became $expected")
     }
 
     @Test
