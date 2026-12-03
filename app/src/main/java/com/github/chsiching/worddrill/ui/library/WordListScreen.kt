@@ -619,11 +619,14 @@ private fun ResetProgressDialog(
     )
 }
 
-/** Centered empty-state caption. */
+/** Empty-state caption, centered in the area the floating capsule nav leaves free
+ *  (same bottom inset as the list). */
 @Composable
 private fun EmptyState(text: String) {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = 120.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

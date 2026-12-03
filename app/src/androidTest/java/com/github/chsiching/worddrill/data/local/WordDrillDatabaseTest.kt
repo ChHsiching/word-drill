@@ -1,6 +1,7 @@
 package com.github.chsiching.worddrill.data.local
 
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.chsiching.worddrill.data.local.entity.Book
@@ -11,11 +12,13 @@ import com.github.chsiching.worddrill.data.local.entity.SwipeLog
 import com.github.chsiching.worddrill.data.local.entity.Word
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.system.measureTimeMillis
 
 @RunWith(AndroidJUnit4::class)
 class WordDrillDatabaseTest {
@@ -156,6 +159,52 @@ class WordDrillDatabaseTest {
         val result = wordDao.getPhoneticsByBook(bookId).single()
         assertThat(result.phoneticUk).isEqualTo("/ˈeɪprəl/")
         assertThat(result.phoneticUs).isEqualTo("/ˈeɪprəl/")
+    }
+
+    @Test
+    fun getPhoneticsByBook_prefersTheExactSpelling_overAFoldedEntry() = runTest {
+        val wordDao = db.wordDao()
+        val bookId = db.bookDao().insert(Book(name = "b1"))
+        // polish and Polish are two words. A deck word takes its own entry, never a pair
+        // mixed from both entries because the fold sorts one of them last.
+        val wPolish = wordDao.insert(Word(text = "polish", phonetic = null))
+        db.bookDao().linkBookWord(BookWord(bookId, wPolish))
+        db.dictionaryDao().insertAll(
+            listOf(
+                DictionaryEntry(word = "Polish", phonetic = "/ˈpəʊlɪʃ/", phoneticUs = "/ˈpoʊlɪʃ/", pos = "adj.", meaning = "波兰的"),
+                DictionaryEntry(word = "polish", phonetic = "/ˈpɒlɪʃ/", phoneticUs = "/ˈpɑːlɪʃ/", pos = "v.", meaning = "擦亮"),
+            )
+        )
+
+        val result = wordDao.getPhoneticsByBook(bookId).single()
+        assertThat(result.phoneticUk).isEqualTo("/ˈpɒlɪʃ/")
+        assertThat(result.phoneticUs).isEqualTo("/ˈpɑːlɪʃ/")
+    }
+
+    @Test
+    fun getPhoneticsByBook_doesNotReadTheDictionaryOncePerDeckWord() {
+        runBlocking {
+            // SQLite 3.50 (Android 17) plans a case fold on the dictionary join as one
+            // full read of the dictionary per deck word. Older versions build a transient
+            // index for it instead; with automatic indexes off, every version plans the
+            // query the Android 17 way.
+            val wordDao = db.wordDao()
+            val bookId = db.bookDao().insert(Book(name = "b1"))
+            db.dictionaryDao().insertAll(
+                (1..40_000).map { DictionaryEntry(word = "entry$it", phonetic = "/e$it/", pos = "n.", meaning = "义项") }
+            )
+            (1..2_000).forEach { index ->
+                val wordId = wordDao.insert(Word(text = "word$index", phonetic = "/w$index/"))
+                db.bookDao().linkBookWord(BookWord(bookId, wordId))
+            }
+
+            val millis = db.withTransaction {
+                db.openHelper.writableDatabase.execSQL("PRAGMA automatic_index = OFF")
+                measureTimeMillis { wordDao.getPhoneticsByBook(bookId) }
+            }
+
+            assertThat(millis).isLessThan(1_000L)
+        }
     }
 
     @Test

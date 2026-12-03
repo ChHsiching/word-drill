@@ -5,11 +5,17 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import com.github.chsiching.worddrill.data.local.DeckPhoneticsLookup
+import com.github.chsiching.worddrill.data.local.FoldedPhonetics
 import com.github.chsiching.worddrill.data.local.WordPhonetics
 import com.github.chsiching.worddrill.data.local.WordWithSenses
 import com.github.chsiching.worddrill.data.local.entity.Sense
 import com.github.chsiching.worddrill.data.local.entity.Word
 import kotlinx.coroutines.flow.Flow
+
+/** SQLite's per-statement bind limit is 999 on the oldest supported devices, so a folded
+ *  lookup binds at most this many words at a time. */
+private const val LOOKUP_CHUNK = 500
 
 @Dao
 interface WordDao {
@@ -65,24 +71,59 @@ interface WordDao {
     )
     fun observeWordsWithSensesByBook(bookId: Long): Flow<List<WordWithSenses>>
 
-    /** UK/US phonetic pair per deck word (issue #58), for render-time variant
-     *  choice. The dictionary entry is the live source (its join folds case like
-     *  DictionaryDao.findByWord; MAX dedupes the per-pos rows, which share one
-     *  pair per word); the word row's own phonetic backs UK up for words the
-     *  dictionary does not carry. Same deck filter as the card query above. */
+    /** UK/US phonetic pair per deck word (issue #58), for render-time variant choice. The
+     *  dictionary entry is the live source, and the word row's own phonetic backs UK up for
+     *  words the dictionary does not carry. Same deck filter as the card query above.
+     *
+     *  The entry is looked up by exact spelling, which the dictionary's word index serves. The
+     *  words that miss are looked up once more with the case folded, in one pass over the
+     *  dictionary per [LOOKUP_CHUNK] words, the way DictionaryDao.findByWord folds. A
+     *  fold on the join itself reads the whole dictionary once per deck word on SQLite 3.50
+     *  (Android 17), which plans no transient index for it. A preset book took half a minute
+     *  on the owner's phone that way. A deck word spelled like a dictionary entry takes that
+     *  entry alone, so polish never borrows from Polish (ADR 0008). */
+    suspend fun getPhoneticsByBook(bookId: Long): List<WordPhonetics> {
+        val rows = getExactPhoneticsByBook(bookId)
+        val missed = rows.filterNot { it.exact }
+        val folded = HashMap<String, FoldedPhonetics>()
+        missed.chunked(LOOKUP_CHUNK).forEach { chunk ->
+            getFoldedPhonetics(chunk.map { it.text }).forEach { folded[it.foldedWord] = it }
+        }
+        return rows.map { row ->
+            val entry = if (row.exact) null else folded[row.text.lowercase()]
+            WordPhonetics(
+                wordId = row.wordId,
+                phoneticUk = entry?.phonetic ?: row.phoneticUk ?: row.wordPhonetic,
+                phoneticUs = entry?.phoneticUs ?: row.phoneticUs,
+            )
+        }
+    }
+
     @Query(
         """
-        SELECT w.wordId AS wordId,
-               COALESCE(MAX(d.phonetic), w.phonetic) AS phoneticUk,
-               MAX(d.phoneticUs) AS phoneticUs
+        SELECT w.wordId AS wordId, w.text AS text, w.phonetic AS wordPhonetic,
+               MAX(d.phonetic) AS phoneticUk, MAX(d.phoneticUs) AS phoneticUs,
+               COUNT(d.word) > 0 AS exact
         FROM word w
         INNER JOIN book_word bw ON w.wordId = bw.wordId
-        LEFT JOIN dictionary d ON d.word = w.text COLLATE NOCASE
+        LEFT JOIN dictionary d ON d.word = w.text
         WHERE bw.bookId = :bookId AND bw.skipped = 0 AND bw.deleted = 0
         GROUP BY w.wordId
         """
     )
-    suspend fun getPhoneticsByBook(bookId: Long): List<WordPhonetics>
+    suspend fun getExactPhoneticsByBook(bookId: Long): List<DeckPhoneticsLookup>
+
+    /** The entries that match [words] once the case is folded, one pair per folded
+     *  spelling. The fold bypasses the word index, so this reads the dictionary once. */
+    @Query(
+        """
+        SELECT lower(word) AS foldedWord, MAX(phonetic) AS phonetic, MAX(phoneticUs) AS phoneticUs
+        FROM dictionary
+        WHERE word COLLATE NOCASE IN (:words)
+        GROUP BY lower(word)
+        """
+    )
+    suspend fun getFoldedPhonetics(words: List<String>): List<FoldedPhonetics>
 
     @Query("UPDATE sense SET pos = :pos, meaning = :meaning WHERE senseId = :senseId")
     suspend fun updateSense(senseId: Long, pos: String, meaning: String)
